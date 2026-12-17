@@ -2368,4 +2368,25 @@
     <string name="Zip321_Error_WalletNotReady">The Zcash wallet is still starting. Try again in a moment.</string>
     <string name="Zip321_Error_UseScanner">This is a Zcash payment request with a memo or several payments. Scan it with the scan button on the main screen: it pays the request as it is.</string>
     <string name="Zip321_Error_MaybeSent">No server confirmed the payment, but it may have gone out. Do not pay this request again until you have checked your transaction history.</string>
+    <string name="ZcashInvoice_Title">Invoices</string>
+    <string name="ZcashInvoice_Invoice">Invoice</string>
+    <string name="ZcashInvoice_New">New Invoice</string>
+    <string name="ZcashInvoice_AmountHint">Amount, ZEC</string>
+    <string name="ZcashInvoice_AmountInvalid">Enter a positive amount with at most 8 decimals</string>
+    <string name="ZcashInvoice_NoteHint">What it is for (stays on this phone)</string>
+    <string name="ZcashInvoice_NewDescription">The customer scans a QR code with the amount, a fresh shielded address made for this invoice and a random reference code in the memo. Your note is never sent: the customer and the blockchain see only the code.</string>
+    <string name="ZcashInvoice_Description">Ask for a payment in ZEC with a QR code any Zcash wallet can pay. The wallet marks an invoice paid when a payment with its reference arrives and gets %1$d confirmations.</string>
+    <string name="ZcashInvoice_InvoiceDescription">Show this QR code to the customer, or share the link. Payments that carry this invoice\'s reference in the memo are added up here as they arrive.</string>
+    <string name="ZcashInvoice_NotSynced">The wallet is syncing: a payment that has already arrived may not show yet.</string>
+    <string name="ZcashInvoice_Note">Note</string>
+    <string name="ZcashInvoice_Reference">Reference</string>
+    <string name="ZcashInvoice_Address">Address</string>
+    <string name="ZcashInvoice_Created">Created</string>
+    <string name="ZcashInvoice_PaymentPending">In the mempool</string>
+    <string name="ZcashInvoice_PaymentMined">Block %1$d</string>
+    <string name="ZcashInvoice_Status_Unpaid">Awaiting payment</string>
+    <string name="ZcashInvoice_Status_Confirming">%1$s received, %2$d of %3$d confirmations</string>
+    <string name="ZcashInvoice_Status_Underpaid">Underpaid, %1$s missing</string>
+    <string name="ZcashInvoice_Status_Paid">Paid</string>
+    <string name="ZcashInvoice_Status_Overpaid">Paid, %1$s extra</string>
 </resources>

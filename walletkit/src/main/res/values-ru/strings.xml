@@ -2023,4 +2023,25 @@
     <string name="Zip321_Error_WalletNotReady">Кошелёк Zcash ещё запускается. Попробуйте через минуту.</string>
     <string name="Zip321_Error_UseScanner">Это запрос на оплату Zcash с memo или несколькими платежами. Отсканируйте его кнопкой сканера на главном экране: там он оплачивается как есть.</string>
     <string name="Zip321_Error_MaybeSent">Ни один сервер не подтвердил платёж, но он мог уйти. Не оплачивайте запрос повторно, пока не проверите историю транзакций.</string>
+    <string name="ZcashInvoice_Title">Счета</string>
+    <string name="ZcashInvoice_Invoice">Счёт</string>
+    <string name="ZcashInvoice_New">Новый счёт</string>
+    <string name="ZcashInvoice_AmountHint">Сумма, ZEC</string>
+    <string name="ZcashInvoice_AmountInvalid">Введите положительную сумму, не больше 8 знаков после запятой</string>
+    <string name="ZcashInvoice_NoteHint">За что (остаётся на этом телефоне)</string>
+    <string name="ZcashInvoice_NewDescription">Покупатель сканирует QR-код: сумма, новый защищённый адрес для этого счёта и случайный код-ссылка в мемо. Ваша заметка никуда не отправляется: покупатель и блокчейн видят только код.</string>
+    <string name="ZcashInvoice_Description">Просите оплату в ZEC QR-кодом, который оплатит любой Zcash-кошелёк. Кошелёк отметит счёт оплаченным, когда придёт платёж с его кодом и наберёт %1$d подтверждений.</string>
+    <string name="ZcashInvoice_InvoiceDescription">Покажите этот QR-код покупателю или отправьте ссылку. Платежи с кодом этого счёта в мемо суммируются здесь по мере поступления.</string>
+    <string name="ZcashInvoice_NotSynced">Кошелёк синхронизируется: уже пришедший платёж может быть ещё не виден.</string>
+    <string name="ZcashInvoice_Note">Заметка</string>
+    <string name="ZcashInvoice_Reference">Код</string>
+    <string name="ZcashInvoice_Address">Адрес</string>
+    <string name="ZcashInvoice_Created">Создан</string>
+    <string name="ZcashInvoice_PaymentPending">В мемпуле</string>
+    <string name="ZcashInvoice_PaymentMined">Блок %1$d</string>
+    <string name="ZcashInvoice_Status_Unpaid">Ожидает оплаты</string>
+    <string name="ZcashInvoice_Status_Confirming">Получено %1$s, подтверждений %2$d из %3$d</string>
+    <string name="ZcashInvoice_Status_Underpaid">Недоплата, не хватает %1$s</string>
+    <string name="ZcashInvoice_Status_Paid">Оплачен</string>
+    <string name="ZcashInvoice_Status_Overpaid">Оплачен, лишние %1$s</string>
 </resources>

@@ -8,6 +8,8 @@ import androidx.compose.runtime.getValue
 import io.horizontalsystems.walletkit.core.adapters.zcash.Zip321
 import io.horizontalsystems.walletkit.modules.nav3.HSNavigation
 import io.horizontalsystems.walletkit.modules.send.zcash.request.Zip321RequestPage
+import io.horizontalsystems.walletkit.modules.zcashinvoice.ZcashInvoiceStore
+import io.horizontalsystems.walletkit.modules.zcashinvoice.ZcashInvoicesCell
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.horizontalsystems.walletkit.core.App
 import io.horizontalsystems.walletkit.core.chain.SendChainSettings
@@ -228,8 +230,14 @@ class ZcashChainPlugin(
         }
     }
 
+    @Composable
+    override fun TokenBalanceExtraCells(wallet: Wallet, navigation: HSNavigation) {
+        ZcashInvoicesCell(wallet, navigation)
+    }
+
     override fun clearAccountData(accountId: String) {
         ZcashAdapter.clear(accountId)
+        ZcashInvoiceStore.clear(accountId)
     }
 
     override suspend fun prepareRescan(wallet: Wallet) {

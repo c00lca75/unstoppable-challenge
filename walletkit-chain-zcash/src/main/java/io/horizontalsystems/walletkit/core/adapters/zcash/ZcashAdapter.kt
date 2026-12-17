@@ -33,6 +33,7 @@ import cash.z.ecc.android.sdk.type.AddressType
 import co.electriccoin.lightwallet.client.model.LightWalletEndpoint
 import com.zodl.slipstream.SlipstreamSynchronizer
 import io.horizontalsystems.bitcoincore.extensions.toReversedHex
+import io.horizontalsystems.walletkit.modules.zcashinvoice.ReceivedPayment
 import io.horizontalsystems.walletkit.core.AdapterState
 import io.horizontalsystems.walletkit.core.App
 import io.horizontalsystems.walletkit.core.BalanceData
@@ -388,6 +389,18 @@ class ZcashAdapter(
             AddressType.Unified -> ZCashAddressType.Unified
         }
     }
+
+    /**
+     * Payments other wallets made to this one, with their memos: what merchant invoices are
+     * matched against. Shielding, migrations and transfers to self are the wallet's own moves.
+     */
+    suspend fun receivedPayments(): List<ReceivedPayment> = transactionsProvider.all()
+        .filter { it.isIncoming && !it.failed && it.shieldDirection == null && !it.sentToSelf }
+        .map { ReceivedPayment(it.transactionHash.toReversedHex(), it.value.value, it.memo, it.minedHeight) }
+
+    /** The latest block the wallet knows, or null before it has one. */
+    val tipHeight: Long?
+        get() = synchronizer.latestHeight?.value
 
     // ZIP 219, see saplingDepositsClosedFor. The address checks of the forms are for the user;
     // the one on the proposal path, which every payment takes, is for the network.

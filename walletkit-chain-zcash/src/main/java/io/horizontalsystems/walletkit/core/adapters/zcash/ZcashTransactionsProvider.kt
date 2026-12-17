@@ -168,6 +168,9 @@ class ZcashTransactionsProvider(
         }
     }
 
+    /** Every transaction the wallet knows, newest first. */
+    suspend fun all(): List<ZcashTransaction> = mutex.withLock { transactions }
+
     suspend fun getTransactions(
         from: Triple<ByteArray, Long, Int>?,
         transactionType: FilterTransactionType,
