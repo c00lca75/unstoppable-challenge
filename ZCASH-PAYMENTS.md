@@ -1,16 +1,62 @@
-# ZIP 321 payment requests in Unstoppable (Android)
+# Zcash merchant payments in Unstoppable (Android)
 
-This fork teaches Unstoppable to pay a Zcash payment request (ZIP 321) exactly as it is
-written. Before, the wallet read a `zcash:` link with its general address-link parser: it kept
-one address and one amount, and treated the memo as text. A request with a binary memo, such as
-an invoice id, an order number or an escrow's deposit reference, lost its memo or sent it
+A fork of Unstoppable for the Unstoppable Challenge of the Zcash Build Weekend (19–20 December
+2026), on the challenge's "merchant payments" idea. It gives the wallet both halves of a shop
+payment:
+
+- **Accept.** A merchant issues an invoice from the ZEC balance screen and shows its QR code.
+  The wallet watches for the payment and marks the invoice paid by itself.
+- **Pay.** A customer scans any Zcash payment request (ZIP 321) and the wallet pays it exactly
+  as written: every payment, every amount, every memo, byte for byte.
+
+Both stay shielded and private: the invoice's QR code holds a fresh shielded address and a
+random reference code, nothing about the sale.
+
+## Demo with two phones
+
+1. Install the testnet build (below) on two phones, create a wallet on each, get TAZ on the
+   customer's phone from a testnet faucet.
+2. Merchant: open ZEC, tap **Invoices**, then **+**. Enter `0.5` and "Two coffees, table 4",
+   tap **Create**. The invoice shows a QR code, "Awaiting payment", and its reference code.
+3. Customer: tap **Scan** on the main screen and scan the code. **Payment Request** opens
+   with 0.5 ZEC, the address and "Payment reference: INV-…". Tap **Pay**.
+4. Merchant: once the wallet sees the payment, the invoice says "0.5 ZEC received, 0 of 10 confirmations"; ten
+   blocks later it says **Paid**. A partial payment shows **Underpaid** with what is missing,
+   and a second payment with the same code is added to it.
+
+## Accepting payments: invoices
+
+On the ZEC balance screen, **Invoices** lists the account's invoices, newest first, each with
+its amount and status. A new invoice takes an amount and an optional note.
+
+- **The QR code** is a ZIP 321 request: `zcash:<address>?amount=<ZEC>&memo=<reference>`.
+- **The address** is a fresh unified address with an Orchard receiver only, made for this
+  invoice, so two customers of the same shop cannot match their payments by address.
+- **The reference** is `INV-` and 12 random Crockford base32 characters (60 bits, no I, L, O
+  or U, easy to read aloud). It is the whole memo. The memo is encrypted to the merchant, so
+  only the merchant's wallet reads it.
+- **The note** ("Two coffees, table 4") stays on the phone. It never goes into the QR code,
+  the memo or the chain.
+- **The status** comes from the payments that reached the wallet with the reference in their
+  memo, added up and re-checked every few seconds:
+  - **Awaiting payment**: nothing yet.
+  - **N ZEC received, k of 10 confirmations**: paid, not settled yet.
+  - **Underpaid, N ZEC missing**, or **Paid**, or **Paid, N ZEC extra**: settled.
+- While the wallet is still syncing, the screens say that a payment may not show yet.
+- Invoices are stored on the device per wallet account and are deleted with the account.
+
+The customer's wallet must keep the memo, as ZIP 321 requires. This fork does (below). A
+wallet that drops the memo pays the address, but the invoice cannot see that payment as its
+own.
+
+## Paying requests: ZIP 321
+
+Before, Unstoppable read a `zcash:` link with its general address-link parser: it kept one
+address and one amount, and treated the memo as text. A request with a binary memo, such as an
+invoice id, an order number or an escrow's deposit reference, lost its memo or sent it
 changed. A request that pays several addresses kept only the first one.
 
-Built for the Unstoppable Challenge of the Zcash Build Weekend (19–20 December 2026). The first
-app that uses it is [ZeroKnowledgeForum](#zeroknowledgeforum-escrow): a buyer pays into a
-FROST 2-of-3 escrow from Unstoppable by scanning one QR code.
-
-## What it does
+### What it does
 
 When the scanner or a `zcash:` link gives the wallet a request that has a memo, more than one
 payment, or a `req-` parameter, a **Payment Request** screen opens instead of the send form:
@@ -42,10 +88,12 @@ person not to pay the request again until they have checked their history.
 
 | File | What |
 |---|---|
+| `walletkit-chain-zcash/.../modules/zcashinvoice/` | invoices: the model and status rules (`ZcashInvoice.kt`), the store, the list, new-invoice and invoice screens, the cell on the balance screen |
+| `walletkit-chain-zcash/src/test/.../ZcashInvoicesTest.kt` | 9 tests: references, the ZIP 321 link (read back by the parser), statuses, amounts, the stored form |
 | `walletkit-chain-zcash/.../core/adapters/zcash/Zip321.kt` | strict ZIP 321 parser, memo reading (ZIP 302), the canonical URI for the SDK, hidden-character reveal |
 | `walletkit-chain-zcash/.../modules/send/zcash/request/` | the Payment Request screen and its view model |
 | `walletkit-chain-zcash/.../chain/zcash/ZcashChainPlugin.kt` | opens the screen from the scanner and from `zcash:` links (the plugin's deep-link hooks) |
-| `walletkit-chain-zcash/.../core/adapters/zcash/ZcashAdapter.kt` | `createProposal(request)`: one proposal for the whole request |
+| `walletkit-chain-zcash/.../core/adapters/zcash/ZcashAdapter.kt` | `createProposal(request)`: one proposal for the whole request; `receivedPayments()` for invoices |
 | `walletkit-chain-zcash/.../chain/zcash/ZcashNetworkConfig.kt` | one setting for the Zcash network (mainnet, or testnet in a testnet build) |
 | `walletkit-chain-zcash/src/test/.../Zip321Test.kt` | 18 tests: the examples of ZIP 321 and its invalid cases, binary memos, the canonical URI |
 | `walletkit/src/main/res/values{,-ru}/strings.xml` | the texts, in English and Russian |
@@ -65,7 +113,7 @@ person not to pay the request again until they have checked their history.
 ## Build and test
 
 ```bash
-./gradlew :walletkit-chain-zcash:testDebugUnitTest --tests '*Zip321Test*'
+./gradlew :walletkit-chain-zcash:testDebugUnitTest --tests '*Zip321Test*' --tests '*ZcashInvoicesTest*'
 ./gradlew detekt :architecture-tests:test
 ./gradlew :app:assembleBaseDebug
 ```
@@ -81,7 +129,7 @@ TAZ:
 The Zcash SDK in this app ships ARM libraries only, so run the APK on a phone (or an ARM
 emulator), not on an x86 emulator.
 
-## ZeroKnowledgeForum escrow
+## Another app on top: ZeroKnowledgeForum escrow
 
 ZeroKnowledgeForum keeps the price of a private deal in a shielded note under a per-deal FROST
 2-of-3 key. The buyer's deposit must carry a memo that is a 32-byte hash of the escrow's setup,
