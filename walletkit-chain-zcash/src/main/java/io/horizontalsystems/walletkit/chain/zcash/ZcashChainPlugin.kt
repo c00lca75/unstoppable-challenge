@@ -265,7 +265,7 @@ class ZcashChainPlugin(
             // Same account the adapter syncs: the seed's first ZIP 32 account.
             is AccountType.Mnemonic -> runBlocking(Dispatchers.IO) {
                 DerivationTool.getInstance()
-                    .deriveUnifiedFullViewingKeys(type.seed, ZcashNetwork.Mainnet, numberOfAccounts = 1)
+                    .deriveUnifiedFullViewingKeys(type.seed, ZcashNetworkConfig.network, numberOfAccounts = 1)
                     .first().encoding
             }
             else -> null
@@ -283,7 +283,7 @@ class ZcashChainPlugin(
 
     override suspend fun isWatchViewingKey(input: String): Boolean =
         DerivationTool.getInstance()
-            .describeUnifiedFullViewingKey(UnifiedFullViewingKey(input), ZcashNetwork.Mainnet) != null
+            .describeUnifiedFullViewingKey(UnifiedFullViewingKey(input), ZcashNetworkConfig.network) != null
 
     override suspend fun estimateBlockDate(height: Long): Date? =
         ZcashAdapter.estimateBirthdayDate(context(), height)
@@ -369,7 +369,7 @@ class ZcashChainPlugin(
     override suspend fun ownWalletAddress(account: Account, token: Token): String =
         when (val type = account.type) {
             is AccountType.ZcashViewingKey ->
-                DerivationTool.getInstance().deriveUnifiedAddress(type.ufvk, ZcashNetwork.Mainnet)
+                DerivationTool.getInstance().deriveUnifiedAddress(type.ufvk, ZcashNetworkConfig.network)
 
             else -> unifiedAddress(account)
         }

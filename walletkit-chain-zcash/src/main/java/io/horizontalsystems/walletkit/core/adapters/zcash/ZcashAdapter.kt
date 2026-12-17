@@ -1,5 +1,6 @@
 package io.horizontalsystems.walletkit.core.adapters.zcash
 
+import io.horizontalsystems.walletkit.chain.zcash.ZcashNetworkConfig
 import android.content.Context
 import android.util.Log
 import cash.z.ecc.android.sdk.CloseableSynchronizer
@@ -96,7 +97,7 @@ class ZcashAdapter(
     private val existingWallet = localStorage.zcashAccountIds.contains(wallet.account.id)
     private val confirmationsThreshold = 10
     private val decimalCount = 8
-    private val network: ZcashNetwork = ZcashNetwork.Mainnet
+    private val network: ZcashNetwork = ZcashNetworkConfig.network
     private val feeChangeHeight: Long = 1_077_550
     private val ironwoodActivationHeight: Long = when (network) {
         ZcashNetwork.Testnet -> 4_134_000
@@ -905,9 +906,9 @@ class ZcashAdapter(
         fun clear(accountId: String) {
             runBlocking {
                 val alias = getValidAliasFromAccountId(accountId)
-                SlipstreamSynchronizer.erase(App.instance, ZcashNetwork.Mainnet, alias)
+                SlipstreamSynchronizer.erase(App.instance, ZcashNetworkConfig.network, alias)
                 // Accounts created before the Slipstream migration still have a classic-engine database
-                Synchronizer.erase(App.instance, ZcashNetwork.Mainnet, alias)
+                Synchronizer.erase(App.instance, ZcashNetworkConfig.network, alias)
             }
         }
 
@@ -974,7 +975,7 @@ class ZcashAdapter(
                 ?: throw IllegalArgumentException("Unsupported account type for Zcash")
 
             val alias = getValidAliasFromAccountId(account.id)
-            val network = ZcashNetwork.Mainnet
+            val network = ZcashNetworkConfig.network
             val context = App.instance
             val existingWallet = App.localStorage.zcashAccountIds.contains(account.id)
             val restoreSettings = App.restoreSettingsManager.settings(account, BlockchainType.Zcash)
@@ -1025,7 +1026,7 @@ class ZcashAdapter(
             val blockHeight = SdkSynchronizer.estimateBirthdayHeight(
                 context = context,
                 date = Instant.fromEpochMilliseconds(date.time),
-                network = ZcashNetwork.Mainnet
+                network = ZcashNetworkConfig.network
             )
             return blockHeight.value
         }
@@ -1034,7 +1035,7 @@ class ZcashAdapter(
             val instant = SdkSynchronizer.estimateBirthdayDate(
                 context = context,
                 height = BlockHeight.new(height),
-                network = ZcashNetwork.Mainnet
+                network = ZcashNetworkConfig.network
             )
 
             Date(instant.toEpochMilliseconds())

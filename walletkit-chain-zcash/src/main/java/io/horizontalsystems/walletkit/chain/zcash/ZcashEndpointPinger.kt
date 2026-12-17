@@ -33,7 +33,7 @@ object ZcashEndpointPinger {
 
     private const val TAG = "ZcashEndpointPinger"
 
-    private val NETWORK = ZcashNetwork.Mainnet
+    private val NETWORK = ZcashNetworkConfig.network
 
     private val REQUEST_TIMEOUT = 5.seconds
 

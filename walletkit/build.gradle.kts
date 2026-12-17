@@ -26,6 +26,14 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
 
         consumerProguardFiles("consumer-rules.pro")
+
+        // -PzcashTestnet=true builds a wallet whose Zcash runs on the public testnet (TAZ), for
+        // trying payment requests from testnet-only apps. The default build is mainnet.
+        buildConfigField(
+            "boolean",
+            "ZCASH_TESTNET",
+            providers.gradleProperty("zcashTestnet").getOrElse("false").toBoolean().toString(),
+        )
         vectorDrawables.useSupportLibrary = true
     }
 

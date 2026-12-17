@@ -1,5 +1,6 @@
 package io.horizontalsystems.walletkit.core.adapters.zcash
 
+import io.horizontalsystems.walletkit.chain.zcash.ZcashNetworkConfig
 import cash.z.ecc.android.sdk.internal.jni.RustBackend
 import cash.z.ecc.android.sdk.model.ZcashNetwork
 import cash.z.ecc.android.sdk.type.AddressType
@@ -13,7 +14,7 @@ internal object ZcashNu8 {
     /** Whether a transaction built after block [latestHeight] is signed for NU8. */
     suspend fun isActiveAfter(latestHeight: Long): Boolean {
         RustBackend.loadLibrary()
-        return RustBackend.nu8BranchForHeight(ZcashNetwork.Mainnet.id, latestHeight + 1) == BRANCH_ID
+        return RustBackend.nu8BranchForHeight(ZcashNetworkConfig.network.id, latestHeight + 1) == BRANCH_ID
     }
 
     /**

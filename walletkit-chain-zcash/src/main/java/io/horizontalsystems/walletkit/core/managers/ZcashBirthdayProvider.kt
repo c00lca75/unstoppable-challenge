@@ -1,5 +1,6 @@
 package io.horizontalsystems.walletkit.core.managers
 
+import io.horizontalsystems.walletkit.chain.zcash.ZcashNetworkConfig
 import android.content.Context
 import cash.z.ecc.android.sdk.model.BlockHeight
 import cash.z.ecc.android.sdk.model.ZcashNetwork
@@ -10,7 +11,7 @@ class ZcashBirthdayProvider(
 ) {
     fun getLatestCheckpointBlockHeight(): Long {
         val walletBirthday = runBlocking {
-            BlockHeight.ofLatestCheckpoint(context, ZcashNetwork.Mainnet)
+            BlockHeight.ofLatestCheckpoint(context, ZcashNetworkConfig.network)
         }
         return walletBirthday.value
     }

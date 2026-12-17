@@ -1,5 +1,6 @@
 package io.horizontalsystems.walletkit.core.managers
 
+import io.horizontalsystems.walletkit.BuildConfig
 import io.horizontalsystems.walletkit.core.LocalNetworkAccess
 import io.horizontalsystems.walletkit.core.storage.BlockchainSettingsStorage
 import io.horizontalsystems.walletkit.core.storage.ZcashEndpointStorage
@@ -22,7 +23,7 @@ class ZcashLightWalletEndpointManager(
     private val _endpointsUpdatedFlow = MutableSharedFlow<String>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val endpointsUpdatedFlow = _endpointsUpdatedFlow.asSharedFlow()
 
-    val defaultEndpointsInitial = listOf(
+    val defaultEndpointsInitial = if (BuildConfig.ZCASH_TESTNET) testnetEndpoints else listOf(
         ZcashEndpoint("https://zec.rocks:443", "zec.rocks"),
         ZcashEndpoint("https://na.zec.rocks:443", "na.zec.rocks"),
         ZcashEndpoint("https://sa.zec.rocks:443", "sa.zec.rocks"),
@@ -33,6 +34,9 @@ class ZcashLightWalletEndpointManager(
     )
 
     val defaultEndpoints: List<ZcashEndpoint> get() = defaultEndpointsInitial
+
+    private val testnetEndpoints: List<ZcashEndpoint>
+        get() = listOf(ZcashEndpoint("https://testnet.zec.rocks:443", "testnet.zec.rocks"))
 
     val customEndpoints: List<ZcashEndpoint>
         get() {

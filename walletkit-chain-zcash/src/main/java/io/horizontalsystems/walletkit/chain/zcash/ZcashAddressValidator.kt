@@ -90,7 +90,7 @@ internal object ZcashStaticAddressValidator {
                 dataDbFile = File(dummyDir, "data.db"),
                 saplingSpendFile = File(dummyDir, "spend.params"),
                 saplingOutputFile = File(dummyDir, "output.params"),
-                zcashNetworkId = ZcashNetwork.Mainnet.id,
+                zcashNetworkId = ZcashNetworkConfig.network.id,
             ).also { backend = it }
         }
     }

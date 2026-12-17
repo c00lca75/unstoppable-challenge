@@ -23,6 +23,10 @@ android {
 
     defaultConfig {
         applicationId = "io.horizontalsystems.bankwallet"
+        // A Zcash testnet build installs next to the mainnet app, never over it
+        if (providers.gradleProperty("zcashTestnet").getOrElse("false").toBoolean()) {
+            applicationIdSuffix = ".zcashtestnet"
+        }
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
         versionCode = 190
