@@ -583,6 +583,15 @@ class ZcashAdapter(
         )
     }
 
+    /**
+     * A proposal that pays [request] as it is: every payment, with its memo bytes untouched
+     * (a binary memo, such as a payment reference, is not text and must not pass through one).
+     */
+    suspend fun createProposal(request: Zip321Request): Proposal {
+        request.payments.forEach { checkSaplingDeposit(it.address) }
+        return synchronizer.proposeFulfillingPaymentUri(zcashAccount, request.canonicalUri())
+    }
+
     override suspend fun sendProposal(proposal: Proposal): String? {
         return send(proposal).firstOrNull()
     }

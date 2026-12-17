@@ -2000,4 +2000,26 @@
     <string name="Send_PhishingAddress_ChangeAddress">Изменить адрес</string>
     <string name="SettingsSecurity_PhishingCheck_Description">Проверяет адреса перед отправкой в сетях EVM, Tron, NEAR, Stellar, XRP и Solana.</string>
     <string name="Send_Address_Error_ZcashSaplingDepositsClosed">Адреса Sapling больше не принимают новые средства. Попросите у получателя единый адрес (Unified Address).</string>
+    <!-- ZIP 321 payment requests -->
+    <string name="Zip321_Title">Запрос на оплату</string>
+    <string name="Zip321_Pay">Оплатить</string>
+    <string name="Zip321_PaymentN">Платёж %1$d</string>
+    <string name="Zip321_To">Кому</string>
+    <string name="Zip321_Message">Сообщение</string>
+    <string name="Zip321_Reference">Ссылка на платёж</string>
+    <string name="Zip321_ReferenceHint">Двоичная, отправляется как есть</string>
+    <string name="Zip321_DataMemo">Данные в memo</string>
+    <string name="Zip321_DataMemoBytes">%1$d байт</string>
+    <string name="Zip321_ReferenceCautionTitle">К платежу привязана ссылка</string>
+    <string name="Zip321_ReferenceCaution">Memo здесь не текст, а код, который связывает платёж со счётом или сделкой, например со взносом в эскроу. Кошелёк отправляет его байт в байт и в зашифрованном виде, прочитать его может только получатель. Оплачивайте только запрос, полученный от того, с кем у вас сделка.</string>
+    <string name="Zip321_CannotPay">Этот запрос нельзя оплатить</string>
+    <string name="Zip321_Error_Malformed">Запрос на оплату повреждён: он не соответствует формату запросов Zcash (ZIP 321).</string>
+    <string name="Zip321_Error_MissingAddress">У одного из платежей в запросе нет адреса.</string>
+    <string name="Zip321_Error_MissingAmount">В запросе не указана сумма. Попросите получателя прислать запрос с суммой.</string>
+    <string name="Zip321_Error_BadAmount">Сумма в запросе указана неверно.</string>
+    <string name="Zip321_Error_BadMemo">Memo в запросе неверное: это не base64url, оно длиннее 512 байт или привязано к прозрачному адресу, у которого memo не бывает.</string>
+    <string name="Zip321_Error_Unsupported">Для этого запроса нужна функция, которой нет в кошельке.</string>
+    <string name="Zip321_Error_NoZcashWallet">Добавьте Zcash в кошелёк, чтобы оплачивать запросы Zcash.</string>
+    <string name="Zip321_Error_WalletNotReady">Кошелёк Zcash ещё запускается. Попробуйте через минуту.</string>
+    <string name="Zip321_Error_MaybeSent">Ни один сервер не подтвердил платёж, но он мог уйти. Не оплачивайте запрос повторно, пока не проверите историю транзакций.</string>
 </resources>

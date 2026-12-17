@@ -2345,4 +2345,26 @@
     <string name="Send_PhishingAddress_ChangeAddress">Change Address</string>
     <string name="SettingsSecurity_PhishingCheck_Description">Checks addresses before sending on EVM, Tron, NEAR, Stellar, XRP, and Solana.</string>
     <string name="Send_Address_Error_ZcashSaplingDepositsClosed">Sapling addresses no longer accept new funds. Ask the recipient for a Unified Address.</string>
+    <!-- ZIP 321 payment requests -->
+    <string name="Zip321_Title">Payment Request</string>
+    <string name="Zip321_Pay">Pay</string>
+    <string name="Zip321_PaymentN">Payment %1$d</string>
+    <string name="Zip321_To">To</string>
+    <string name="Zip321_Message">Message</string>
+    <string name="Zip321_Reference">Payment reference</string>
+    <string name="Zip321_ReferenceHint">Binary, sent as is</string>
+    <string name="Zip321_DataMemo">Data memo</string>
+    <string name="Zip321_DataMemoBytes">%1$d bytes</string>
+    <string name="Zip321_ReferenceCautionTitle">This payment carries a reference</string>
+    <string name="Zip321_ReferenceCaution">The memo is not text: it is a code that ties this payment to an invoice or a deal, such as an escrow deposit. The wallet sends it byte for byte, encrypted, so only the recipient can read it. Pay only a request you got from someone you deal with.</string>
+    <string name="Zip321_CannotPay">This request cannot be paid</string>
+    <string name="Zip321_Error_Malformed">The payment request is broken: it does not follow the Zcash payment request format (ZIP 321).</string>
+    <string name="Zip321_Error_MissingAddress">A payment in this request has no address.</string>
+    <string name="Zip321_Error_MissingAmount">This request does not say how much to pay. Ask the recipient for a request with an amount.</string>
+    <string name="Zip321_Error_BadAmount">An amount in this request is not valid.</string>
+    <string name="Zip321_Error_BadMemo">A memo in this request is not valid: it is not base64url, it is longer than 512 bytes, or it is attached to a transparent address, which cannot carry one.</string>
+    <string name="Zip321_Error_Unsupported">This request needs a feature this wallet does not support.</string>
+    <string name="Zip321_Error_NoZcashWallet">Add Zcash to this wallet to pay Zcash payment requests.</string>
+    <string name="Zip321_Error_WalletNotReady">The Zcash wallet is still starting. Try again in a moment.</string>
+    <string name="Zip321_Error_MaybeSent">No server confirmed the payment, but it may have gone out. Do not pay this request again until you have checked your transaction history.</string>
 </resources>

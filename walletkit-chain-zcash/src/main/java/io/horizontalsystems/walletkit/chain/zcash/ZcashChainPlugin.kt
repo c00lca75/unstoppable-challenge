@@ -1,6 +1,14 @@
 package io.horizontalsystems.walletkit.chain.zcash
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import io.horizontalsystems.walletkit.core.adapters.zcash.Zip321
+import io.horizontalsystems.walletkit.modules.nav3.HSNavigation
+import io.horizontalsystems.walletkit.modules.send.zcash.request.Zip321RequestPage
+import kotlinx.coroutines.flow.MutableStateFlow
 import io.horizontalsystems.walletkit.core.App
 import io.horizontalsystems.walletkit.core.chain.SendChainSettings
 import io.horizontalsystems.walletkit.modules.multiswap.sendtransaction.SendTransactionData
@@ -97,6 +105,29 @@ class ZcashChainPlugin(
             ZcashAdapter.ZCashAddressType.Shielded,
             ZcashAdapter.ZCashAddressType.Unified -> support
             ZcashAdapter.ZCashAddressType.Transparent -> null
+        }
+    }
+
+    // A ZIP 321 request opened from a QR code or a zcash: link, until the main screen shows it
+    private val pendingPaymentRequest = MutableStateFlow<String?>(null)
+
+    // A request the plain send form cannot pay as it is (a memo, several payments, a req-
+    // parameter) opens its own screen; a bare address, with or without an amount, keeps the
+    // usual send form.
+    override fun isDeepLinkSupported(link: String, fromScanner: Boolean): Boolean =
+        Zip321.needsRequestScreen(link)
+
+    override suspend fun handleDeepLink(link: String, closeApp: Boolean) {
+        pendingPaymentRequest.value = link
+    }
+
+    @Composable
+    override fun MainScreenEffects(navigation: HSNavigation) {
+        val link by pendingPaymentRequest.collectAsState()
+        LaunchedEffect(link) {
+            val request = link ?: return@LaunchedEffect
+            pendingPaymentRequest.value = null
+            navigation.slideFromBottom(Zip321RequestPage(request))
         }
     }
 
