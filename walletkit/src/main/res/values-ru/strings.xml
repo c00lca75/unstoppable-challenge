@@ -2021,5 +2021,6 @@
     <string name="Zip321_Error_Unsupported">Для этого запроса нужна функция, которой нет в кошельке.</string>
     <string name="Zip321_Error_NoZcashWallet">Добавьте Zcash в кошелёк, чтобы оплачивать запросы Zcash.</string>
     <string name="Zip321_Error_WalletNotReady">Кошелёк Zcash ещё запускается. Попробуйте через минуту.</string>
+    <string name="Zip321_Error_UseScanner">Это запрос на оплату Zcash с memo или несколькими платежами. Отсканируйте его кнопкой сканера на главном экране: там он оплачивается как есть.</string>
     <string name="Zip321_Error_MaybeSent">Ни один сервер не подтвердил платёж, но он мог уйти. Не оплачивайте запрос повторно, пока не проверите историю транзакций.</string>
 </resources>

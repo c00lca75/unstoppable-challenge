@@ -8,15 +8,22 @@ sealed class AddressValidationException : Exception() {
     class Unsupported(val blockchain: String? = null) : AddressValidationException()
     class Invalid(override val cause: Throwable, val blockchain: String? = null) : AddressValidationException()
 
+    /** A payment request with a memo or several payments: the send form would drop part of it. */
+    object PaymentRequest : AddressValidationException()
+
     private val blockchain: String?
         get() = when (this) {
-            is Blank -> null
+            is Blank, is PaymentRequest -> null
             is Invalid -> blockchain
             is Unsupported -> blockchain
         }
 
-    override fun getLocalizedMessage() = when (val blockchainName = blockchain) {
-        null -> Translator.getString(R.string.SwapSettings_Error_InvalidAddress)
-        else -> Translator.getString(R.string.SwapSettings_Error_InvalidBlockchainAddress, blockchainName)
+    override fun getLocalizedMessage(): String {
+        val blockchainName = blockchain
+        return when {
+            this is PaymentRequest -> Translator.getString(R.string.Zip321_Error_UseScanner)
+            blockchainName == null -> Translator.getString(R.string.SwapSettings_Error_InvalidAddress)
+            else -> Translator.getString(R.string.SwapSettings_Error_InvalidBlockchainAddress, blockchainName)
+        }
     }
 }

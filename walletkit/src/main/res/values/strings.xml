@@ -2366,5 +2366,6 @@
     <string name="Zip321_Error_Unsupported">This request needs a feature this wallet does not support.</string>
     <string name="Zip321_Error_NoZcashWallet">Add Zcash to this wallet to pay Zcash payment requests.</string>
     <string name="Zip321_Error_WalletNotReady">The Zcash wallet is still starting. Try again in a moment.</string>
+    <string name="Zip321_Error_UseScanner">This is a Zcash payment request with a memo or several payments. Scan it with the scan button on the main screen: it pays the request as it is.</string>
     <string name="Zip321_Error_MaybeSent">No server confirmed the payment, but it may have gone out. Do not pay this request again until you have checked your transaction history.</string>
 </resources>

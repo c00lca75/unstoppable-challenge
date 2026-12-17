@@ -17,23 +17,16 @@ class AddressExtractor(
                 return address
             }
         }
-        when (val result = addressUriParser.parse(text)) {
-            is AddressUriResult.Uri -> {
-                return result.addressUri.address
-            }
-
-            AddressUriResult.InvalidBlockchainType -> {
-                throw AddressValidationException.Invalid(Throwable("Invalid Blockchain Type"), blockchainType.title)
-            }
-
-            AddressUriResult.InvalidTokenType -> {
-                throw AddressValidationException.Invalid(Throwable("Invalid Token Type"), blockchainType.title)
-            }
-
-            AddressUriResult.NoUri, AddressUriResult.WrongUri -> {
-                return text
-            }
+        val failure = when (val result = addressUriParser.parse(text)) {
+            is AddressUriResult.Uri -> return result.addressUri.address
+            AddressUriResult.NoUri, AddressUriResult.WrongUri -> return text
+            AddressUriResult.InvalidBlockchainType ->
+                AddressValidationException.Invalid(Throwable("Invalid Blockchain Type"), blockchainType.title)
+            AddressUriResult.InvalidTokenType ->
+                AddressValidationException.Invalid(Throwable("Invalid Token Type"), blockchainType.title)
+            AddressUriResult.PaymentRequest -> AddressValidationException.PaymentRequest
         }
+        throw failure
     }
 
 

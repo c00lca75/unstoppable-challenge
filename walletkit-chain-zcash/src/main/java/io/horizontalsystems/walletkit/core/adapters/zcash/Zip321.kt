@@ -1,5 +1,6 @@
 package io.horizontalsystems.walletkit.core.adapters.zcash
 
+import io.horizontalsystems.walletkit.core.utils.ZcashPaymentRequestLink
 import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 import java.nio.ByteBuffer
@@ -139,7 +140,6 @@ object Zip321 {
     private val nameRegex = Regex("^([A-Za-z][A-Za-z0-9+\\-]*)(\\.[1-9][0-9]{0,3})?$")
     private val addressRegex = Regex("^[A-Za-z0-9]+$")
     private val amountRegex = Regex("^[0-9]+(\\.[0-9]{1,8})?$")
-    private val indexedName = Regex("\\.[0-9]+$")
     private val base64UrlRegex = Regex("^[A-Za-z0-9_\\-]*$")
 
     // RFC 3986 unreserved, the sub-delims ZIP 321 allows, ':' and '@'; '%' starts an escape
@@ -153,13 +153,7 @@ object Zip321 {
      * opens the payment request screen, whether it is valid or not, so a broken one is explained
      * there rather than half-read by the plain form.
      */
-    fun needsRequestScreen(link: String): Boolean =
-        link.startsWith(SCHEME, ignoreCase = true) &&
-            link.substringAfter('?', "").split('&').any { param ->
-                val name = param.substringBefore('=').lowercase()
-                name.startsWith("memo") || name.startsWith("req-") || name.startsWith("address") ||
-                    indexedName.containsMatchIn(name)
-            }
+    fun needsRequestScreen(link: String): Boolean = ZcashPaymentRequestLink.needsRequestScreen(link)
 
     /** Parses [uri] by ZIP 321, or throws [Zip321Exception] saying why it cannot be paid. */
     fun parse(uri: String): Zip321Request {

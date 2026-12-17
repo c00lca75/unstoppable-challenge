@@ -79,6 +79,10 @@ class AddressViewModel(
             AddressUriResult.NoUri, AddressUriResult.WrongUri -> {
                 parseAddress(text)
             }
+
+            AddressUriResult.PaymentRequest -> {
+                inputState = DataState.Error(AddressValidationException.PaymentRequest)
+            }
         }
     }
 

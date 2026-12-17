@@ -58,6 +58,10 @@ class AddressUriParser(private val blockchainType: BlockchainType?, private val 
             }
         }
 
+        // Read here, only its address would be kept: the memo or the other payments would be
+        // dropped without a word
+        if (ZcashPaymentRequestLink.needsRequestScreen(addressUri)) return AddressUriResult.PaymentRequest
+
         val parsedUri = AddressUri(scheme = scheme)
 
         // EIP-681 path: [pay-]<address>[@<chainId>][/<function>]
@@ -211,5 +215,8 @@ sealed class AddressUriResult {
     object InvalidBlockchainType : AddressUriResult()
     object InvalidTokenType : AddressUriResult()
     object NoUri : AddressUriResult()
+
+    /** A Zcash payment request that only its own screen pays as it is (see [ZcashPaymentRequestLink]). */
+    object PaymentRequest : AddressUriResult()
     class Uri(val addressUri: AddressUri) : AddressUriResult()
 }
