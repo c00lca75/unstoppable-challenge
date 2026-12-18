@@ -49,7 +49,7 @@ ARM libraries only: use an Android 8.1+ phone or an ARM emulator, not an x86 emu
 To build it yourself you need JDK 17+ and the Android SDK (platform 37, build tools 37.0.0):
 
 ```bash
-git clone <this repository> && cd unstoppable-wallet-android
+git clone https://github.com/c00lca75/unstoppable-challenge && cd unstoppable-challenge
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew -PzcashTestnet=true :app:assembleBaseDebug
 adb install app/build/outputs/apk/base/debug/app-base-debug.apk
