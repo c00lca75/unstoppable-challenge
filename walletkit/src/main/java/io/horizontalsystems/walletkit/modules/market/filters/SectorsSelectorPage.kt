@@ -1,0 +1,159 @@
+package io.horizontalsystems.walletkit.modules.market.filters
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.horizontalsystems.designkit.components.HSButton
+import io.horizontalsystems.designkit.theme.ComposeAppTheme
+import io.horizontalsystems.walletkit.R
+import io.horizontalsystems.walletkit.modules.evmfee.ButtonsGroupWithShade
+import io.horizontalsystems.walletkit.modules.nav3.HSNavigation
+import io.horizontalsystems.walletkit.modules.nav3.HSPage
+import io.horizontalsystems.walletkit.ui.compose.TranslatableString
+import io.horizontalsystems.walletkit.ui.compose.components.CellUniversalLawrenceSection
+import io.horizontalsystems.walletkit.ui.compose.components.MenuItem
+import io.horizontalsystems.walletkit.ui.compose.components.RowUniversal
+import io.horizontalsystems.walletkit.ui.compose.components.VSpacer
+import io.horizontalsystems.walletkit.ui.compose.components.body_grey
+import io.horizontalsystems.walletkit.ui.compose.components.body_leah
+import io.horizontalsystems.walletkit.uiv3.components.BottomBarShadeSpace
+import io.horizontalsystems.walletkit.uiv3.components.HSScaffold
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object SectorsSelectorPage : HSPage(accessibleWhileLocked = true) {
+
+    @Composable
+    override fun GetContent(navigation: HSNavigation) {
+        val viewModel = navigation.viewModelForScreen<MarketFiltersViewModel>(MarketFiltersPage::class)
+
+        SectorsSelectorScreen(
+            viewModel,
+            navigation,
+        )
+    }
+
+}
+
+@Composable
+fun SectorsSelectorScreen(
+    viewModel: MarketFiltersViewModel,
+    navigation: HSNavigation
+) {
+    val uiState = viewModel.uiState
+    var selectedItems by remember { mutableStateOf(uiState.sectors) }
+    val sectorItems = viewModel.sectorsViewItemOptions
+
+    HSScaffold(
+        title = stringResource(R.string.Market_Filter_Sectors),
+        leadingIcon = {
+            Icon(
+                painter = painterResource(id = R.drawable.prem_portfolio_24),
+                contentDescription = null,
+                tint = ComposeAppTheme.colors.orange
+            )
+        },
+        menuItems = listOf(
+            MenuItem(
+                title = TranslatableString.ResString(R.string.Button_Close),
+                icon = R.drawable.close_24,
+                onClick = navigation::removeLastOrNull
+            )
+        ),
+        bottomBar = {
+            ButtonsGroupWithShade {
+                HSButton(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    title = if (selectedItems.size == 1 && selectedItems[0].item == null) {
+                        stringResource(R.string.Button_Done)
+                    } else {
+                        stringResource(R.string.Market_Filters_Select, selectedItems.size)
+                    },
+                    onClick = {
+                        navigation.removeLastOrNull()
+                    },
+                )
+            }
+        },
+    ) {
+        Column {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                VSpacer(12.dp)
+                CellUniversalLawrenceSection(
+                    items = sectorItems,
+                    showFrame = true
+                ) { itemWrapper ->
+                    RowUniversal(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalPadding = 0.dp,
+                        onClick = {
+                            selectedItems =
+                                if (selectedItems.contains(itemWrapper) && itemWrapper.item == null) {
+                                    listOf(itemWrapper)  //no action when `Any` is already selected and pressed
+                                } else if (!selectedItems.contains(itemWrapper) && itemWrapper.item == null) {
+                                    listOf(itemWrapper) //on option  `Any` select, reset other selected items
+                                } else if (!selectedItems.contains(itemWrapper) && selectedItems.size == 1 && selectedItems[0].item == null) {
+                                    listOf(itemWrapper) //on option select, reset `Any` option
+                                } else if (selectedItems.contains(itemWrapper) && selectedItems.size == 1) {
+                                    listOf(sectorItems[0]) // return `Any` option when last selected item is unselected
+                                } else if (selectedItems.contains(itemWrapper)) {
+                                    selectedItems - itemWrapper
+                                } else {
+                                    selectedItems + itemWrapper
+                                }
+
+                            viewModel.setSectors(selectedItems)
+                        }
+                    ) {
+                        if (itemWrapper.title != null) {
+                            body_leah(
+                                text = itemWrapper.title,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        } else {
+                            body_grey(
+                                text = stringResource(R.string.Any),
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (itemWrapper in selectedItems) {
+                            Image(
+                                modifier = Modifier.padding(start = 5.dp).size(20.dp),
+                                painter = painterResource(id = R.drawable.check_24),
+                                colorFilter = ColorFilter.tint(ComposeAppTheme.colors.orange),
+                                contentDescription = null
+                            )
+                        }
+                    }
+                }
+                BottomBarShadeSpace()
+            }
+        }
+    }
+}

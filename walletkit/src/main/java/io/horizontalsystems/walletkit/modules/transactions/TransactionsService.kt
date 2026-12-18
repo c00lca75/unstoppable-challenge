@@ -1,0 +1,232 @@
+package io.horizontalsystems.walletkit.modules.transactions
+
+import io.horizontalsystems.walletkit.core.Clearable
+import io.horizontalsystems.walletkit.core.collectSafely
+import io.horizontalsystems.walletkit.core.managers.SpamManager
+import io.horizontalsystems.walletkit.entities.CurrencyValue
+import io.horizontalsystems.walletkit.entities.LastBlockInfo
+import io.horizontalsystems.walletkit.entities.transactionrecords.TransactionRecord
+import io.horizontalsystems.walletkit.modules.contacts.ContactsRepository
+import io.horizontalsystems.walletkit.modules.contacts.model.Contact
+import io.horizontalsystems.marketkit.models.Blockchain
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+
+class TransactionsService(
+    private val transactionRecordRepository: ITransactionRecordRepository,
+    private val rateRepository: TransactionsRateRepository,
+    private val transactionSyncStateRepository: TransactionSyncStateRepository,
+    private val contactsRepository: ContactsRepository,
+    private val spamManager: SpamManager,
+) : Clearable {
+
+    private val _itemsFlow = MutableStateFlow<List<TransactionItem>>(listOf())
+    val itemsFlow get() = _itemsFlow.asStateFlow()
+
+    val syncingFlow get() = transactionSyncStateRepository.syncingFlow
+
+    private val transactionItems = CopyOnWriteArrayList<TransactionItem>()
+    private var knownRecordUids = setOf<String>()
+
+    private val coroutineScope = CoroutineScope(Dispatchers.IO)
+
+    fun start() {
+        coroutineScope.launch {
+            transactionRecordRepository.itemsFlow.collectSafely {
+                handleUpdatedRecords(it)
+            }
+        }
+        coroutineScope.launch {
+            rateRepository.dataExpiredObservable.collectSafely {
+                handleUpdatedHistoricalRates()
+            }
+        }
+        coroutineScope.launch {
+            rateRepository.historicalRateObservable.collectSafely {
+                handleUpdatedHistoricalRate(it.first, it.second)
+            }
+        }
+        coroutineScope.launch {
+            transactionSyncStateRepository.lastBlockInfoFlow
+                .collectSafely { (source, lastBlockInfo) ->
+                    handleLastBlockInfo(source, lastBlockInfo)
+                }
+        }
+        coroutineScope.launch {
+            contactsRepository.contactsFlow.collectSafely {
+                handleContactsUpdate()
+            }
+        }
+    }
+
+    fun set(
+        transactionWallets: List<TransactionWallet>,
+        transactionWallet: TransactionWallet?,
+        filterTransactionType: FilterTransactionType,
+        blockchain: Blockchain?,
+        contact: Contact?
+    ) {
+        historyStartsOver()
+        transactionRecordRepository.set(
+            transactionWallets,
+            transactionWallet,
+            filterTransactionType,
+            blockchain,
+            contact
+        )
+
+        transactionSyncStateRepository.setTransactionWallets(transactionWallets)
+    }
+
+    @Synchronized
+    private fun handleContactsUpdate() {
+        val tmpList = mutableListOf<TransactionItem>()
+        transactionItems.forEach {
+            tmpList.add(it.copy())
+        }
+
+        transactionItems.clear()
+        transactionItems.addAll(tmpList)
+
+        emitItems()
+    }
+
+    @Synchronized
+    private fun handleLastBlockInfo(source: TransactionSource, lastBlockInfo: LastBlockInfo) {
+        var updated = false
+        transactionItems.forEachIndexed { index, item ->
+            if (item.record.source == source && item.record.changedBy(item.lastBlockInfo, lastBlockInfo)) {
+                transactionItems[index] = item.copy(lastBlockInfo = lastBlockInfo)
+                updated = true
+            }
+        }
+
+        if (updated) {
+            emitItems()
+        }
+    }
+
+    @Synchronized
+    private fun handleUpdatedHistoricalRate(key: HistoricalRateKey, rate: CurrencyValue) {
+        var updated = false
+        for (i in 0 until transactionItems.size) {
+            val item = transactionItems[i]
+
+            item.record.mainValue?.let { mainValue ->
+                mainValue.decimalValue?.let { decimalValue ->
+                    if (mainValue.coin?.uid == key.coinUid && item.record.timestamp == key.timestamp) {
+                        val currencyValue = CurrencyValue(rate.currency, decimalValue * rate.value)
+
+                        transactionItems[i] = item.copy(currencyValue = currencyValue)
+                        updated = true
+                    }
+                }
+            }
+        }
+
+        if (updated) {
+            emitItems()
+        }
+    }
+
+    @Synchronized
+    private fun handleUpdatedHistoricalRates() {
+        for (i in 0 until transactionItems.size) {
+            val item = transactionItems[i]
+            val currencyValue = getCurrencyValue(item.record)
+
+            transactionItems[i] = item.copy(currencyValue = currencyValue)
+        }
+
+        emitItems()
+    }
+
+    @Synchronized
+    private fun handleUpdatedRecords(transactionRecords: List<TransactionRecord>) {
+        val update = historyUpdate(
+            shownItems = transactionItems,
+            knownUids = knownRecordUids,
+            records = transactionRecords,
+            hideSpam = spamManager.hideSuspiciousTx,
+            lastBlockInfo = { transactionSyncStateRepository.getLastBlockInfo(it.source) },
+        ) { record ->
+            val lastBlockInfo = transactionSyncStateRepository.getLastBlockInfo(record.source)
+            val currencyValue = getCurrencyValue(record)
+
+            TransactionItem(record, currencyValue, lastBlockInfo)
+        }
+        knownRecordUids = update.recordUids
+
+        if (update.loadNext) {
+            loadNext()
+        }
+
+        transactionItems.clear()
+        transactionItems.addAll(update.items)
+        emitItems()
+    }
+
+    private fun emitItems() {
+        _itemsFlow.update { transactionItems.toList() }
+    }
+
+    private fun getCurrencyValue(record: TransactionRecord): CurrencyValue? {
+        val decimalValue = record.mainValue?.decimalValue ?: return null
+        val coinUid = record.mainValue?.coin?.uid ?: return null
+
+        return rateRepository.getHistoricalRate(HistoricalRateKey(coinUid, record.timestamp))
+            ?.let { rate -> CurrencyValue(rate.currency, decimalValue * rate.value) }
+    }
+
+    override fun clear() {
+        transactionRecordRepository.clear()
+        rateRepository.clear()
+        transactionSyncStateRepository.clear()
+        coroutineScope.cancel()
+    }
+
+    private val executorService = Executors.newCachedThreadPool()
+
+    fun reload() {
+        executorService.submit {
+            historyStartsOver()
+            transactionRecordRepository.reload()
+        }
+    }
+
+    // The history is loaded from its first page again. Records that were known count as new
+    // there: a first page of hidden suspicious transfers must ask for the next one again
+    @Synchronized
+    private fun historyStartsOver() {
+        knownRecordUids = setOf()
+    }
+
+    fun loadNext() {
+        executorService.submit {
+            transactionRecordRepository.loadNext()
+        }
+    }
+
+    fun fetchRateIfNeeded(recordUid: String) {
+        executorService.submit {
+            transactionItems.find { it.record.uid == recordUid }?.let { transactionItem ->
+                if (transactionItem.currencyValue == null) {
+                    transactionItem.record.mainValue?.coin?.uid?.let { coinUid ->
+                        rateRepository.fetchHistoricalRate(HistoricalRateKey(coinUid, transactionItem.record.timestamp))
+                    }
+                }
+            }
+        }
+    }
+
+    fun getTransactionItem(recordUid: String): TransactionItem? {
+        return transactionItems.find { it.record.uid == recordUid }
+    }
+}

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launcher_background">#FFFFFF</color>
+
+    <!-- Every icon looks the same in the system's light and dark mode, so
+         none of these colours has a values-night counterpart. -->
+    <color name="launcher_main_background">#000000</color>
+    <color name="launcher_dark_background">#FE4A11</color>
+    <color name="launcher_dark_mark">#000000</color>
+    <color name="launcher_light_background">#EDEDED</color>
+    <color name="launcher_mono_background">#EDEDED</color>
+    <color name="launcher_mono_mark">#000000</color>
+    <color name="launcher_8ball_background">#FE4A11</color>
+
+    <!-- A debug build is told apart by its green mark -->
+    <color name="launcher_debug_mark">#0AC18E</color>
+</resources>

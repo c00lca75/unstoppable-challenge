@@ -1,0 +1,90 @@
+package io.horizontalsystems.walletkit.modules.coin.overview.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import io.horizontalsystems.designkit.theme.ComposeAppTheme
+import io.horizontalsystems.walletkit.R
+import io.horizontalsystems.walletkit.modules.coin.CoinLink
+import io.horizontalsystems.walletkit.ui.compose.components.CellSingleLineClear
+import io.horizontalsystems.walletkit.ui.compose.components.CellUniversalLawrenceSection
+import io.horizontalsystems.walletkit.ui.compose.components.RowUniversal
+import io.horizontalsystems.walletkit.ui.compose.components.body_leah
+import io.horizontalsystems.marketkit.models.LinkType
+
+@Preview
+@Composable
+fun LinksPreview() {
+    ComposeAppTheme {
+        val links = listOf(
+            CoinLink(
+                "http://q.com",
+                LinkType.Guide,
+                "@twitter",
+                R.drawable.book_24
+            ),
+            CoinLink(
+                "http://q.com",
+                LinkType.Guide,
+                "@twitter",
+                R.drawable.globe_24
+            ),
+            CoinLink(
+                "http://q.com",
+                LinkType.Twitter,
+                "@twitter",
+                R.drawable.twitter_logo_24
+            ),
+            CoinLink(
+                "http://q.com",
+                LinkType.Telegram,
+                "Telegram",
+                R.drawable.telegram_logo_24
+            ),
+        )
+        Links(links = links, onCoinLinkClick = {})
+    }
+}
+
+@Composable
+fun Links(links: List<CoinLink>, onCoinLinkClick: (CoinLink) -> Unit) {
+    Column {
+        CellSingleLineClear(borderTop = true) {
+            body_leah(text = stringResource(id = R.string.CoinPage_Links))
+        }
+
+        CellUniversalLawrenceSection(links) { link ->
+            RowUniversal(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                onClick = { onCoinLinkClick(link) }
+            ) {
+                Image(
+                    modifier = Modifier.size(24.dp),
+                    painter = painterResource(id = link.icon),
+                    contentDescription = "link",
+                )
+                body_leah(
+                    text = link.title,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 16.dp),
+                )
+                Image(
+                    modifier = Modifier.size(20.dp),
+                    painter = painterResource(id = R.drawable.arrow_b_right_24),
+                    contentDescription = ""
+                )
+            }
+        }
+    }
+}

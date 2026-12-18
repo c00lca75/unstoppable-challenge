@@ -1,0 +1,21 @@
+*.iml
+.gradle
+.idea
+.DS_Store
+/**/build/*
+/captures
+/local.properties
+.externalNativeBuild
+/.claude/settings.local.json
+
+.kotlin/
+gradle/gradle-daemon-jvm.properties
+
+# Working specs, synced to docs-hub instead of git
+/docs/specs/
+
+# Maestro secrets for local runs (see maestro/.env.example)
+maestro/.env.e2e
+
+# Shared Maestro flows fetched from appkb (maestro/scripts/fetch-flows.sh)
+maestro/appkb/
