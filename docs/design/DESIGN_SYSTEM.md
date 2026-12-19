@@ -107,6 +107,7 @@ XML resources: `res/values/colors.xml` (`fw_*`, both sets), `dimens.xml`, `theme
 `ui/ScreenModels.kt`, so `MainActivity` only maps its own data:
 
 ```kotlin
+// Field names on the right are illustrative: use the app's SignerTxViewData / request record.
 val model = ReviewModel(
     requester = request.initiatorName, requesterFingerprint = request.initiatorFingerprintHex,
     amountZat = view.amountZat, recipient = view.recipient, recipientKind = "Orchard address",
