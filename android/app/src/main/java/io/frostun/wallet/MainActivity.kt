@@ -1,0 +1,4491 @@
+package io.frostun.wallet
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.Base64
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ArrayAdapter
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.core.content.res.ResourcesCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import com.google.android.material.button.MaterialButton
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import uniffi.frost_core_prototype.PcztProposal
+import uniffi.frost_core_prototype.Session
+import uniffi.frost_core_prototype.Share
+import uniffi.frost_core_prototype.Signer
+import uniffi.frost_core_prototype.addressKind
+import uniffi.frost_core_prototype.applySpendSignature
+import uniffi.frost_core_prototype.chooseViewingMaterial
+import uniffi.frost_core_prototype.defaultServer
+import uniffi.frost_core_prototype.distributedRoomId
+import uniffi.frost_core_prototype.distributedSignParticipate
+import uniffi.frost_core_prototype.distributedVaultView
+import uniffi.frost_core_prototype.dkgRun
+import uniffi.frost_core_prototype.fvkToUnifiedAddress
+import uniffi.frost_core_prototype.parseZec
+import uniffi.frost_core_prototype.proveAndExtract
+import uniffi.frost_core_prototype.runDkg
+import uniffi.frost_core_prototype.shareImport
+import uniffi.frost_core_prototype.validateAddress
+import uniffi.frost_core_prototype.walletBroadcast
+import uniffi.frost_core_prototype.walletCreateDb
+import uniffi.frost_core_prototype.walletHistory
+import uniffi.frost_core_prototype.walletImportVault
+import uniffi.frost_core_prototype.walletProposePczt
+import uniffi.frost_core_prototype.walletServerInfo
+import uniffi.frost_core_prototype.walletStatus
+import uniffi.frost_core_prototype.walletSync
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import javax.crypto.Cipher
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var store: WalletStore
+    private lateinit var container: FrameLayout
+    private var overlay: View? = null
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+
+    private var pendingProposal: PcztProposal? = null
+    private var syncing = false
+    private var syncError: String? = null
+    private var tvSync: TextView? = null
+    private var dotSync: View? = null
+    private var swipe: SwipeRefreshLayout? = null
+    private var currentScreen = "welcome"
+    private var lastSendAmount: Long = 0
+    private var lastSendTo: String = ""
+    private var lastSendMemo: String = ""
+    private var rateKzt: Double = 0.0
+    private var rateUsd: Double = 0.0
+    private var fiatCurrency: String = "kzt"
+    private var lastTx: ByteArray? = null
+    private var lastTxid: String? = null
+    private var status: uniffi.frost_core_prototype.SyncStatus? = null
+
+    /** Review-first signer state. In memory only; never persisted. */
+    private var signerContext: SignerContext? = null
+    private var pendingNewVault: NewVaultMaterial? = null
+
+    private val openBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { onBackupPicked(it) }
+    }
+    private val saveBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { saveTarget ->
+            val text = pendingExportText
+            pendingExportText = null
+            if (text != null) {
+                try {
+                    contentResolver.openOutputStream(saveTarget)?.use { it.write(text.toByteArray()) }
+                    toast("Encrypted backup saved")
+                } catch (t: Throwable) {
+                    toast("Save failed: ${t.message}")
+                }
+            }
+        }
+    }
+    private var pendingExportText: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        System.setProperty("jna.library.path", applicationInfo.nativeLibraryDir)
+        // Screenshot protection in release builds only; debug builds stay
+        // capturable so the test evidence can be collected.
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        store = WalletStore(this)
+        BiometricGate.resetPromptState()
+        try {
+            store.load()
+        } catch (t: Throwable) {
+            toast(t.message ?: "Vault unavailable")
+        }
+        status = loadCachedStatus()
+        L.load(this)
+        fiatCurrency = prefs().getString(
+            "fiat_currency",
+            if (prefs().getBoolean("show_fiat", true)) "kzt" else "",
+        ) ?: "kzt"
+        if (fiatCurrency != "" && fiatCurrency != "kzt" && fiatCurrency != "usd") {
+            fiatCurrency = "kzt"
+        }
+        container = FrameLayout(this).apply { setBackgroundColor(BG) }
+        setContentView(container)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    overlay != null -> toast("Please wait — an operation is running")
+                    currentScreen == "welcome" || currentScreen == "wallet" -> finish()
+                    currentScreen == "review" -> showSend()
+                    currentScreen == "tx_detail" -> showHistory()
+                    currentScreen == "invoice_result" -> showInvoice()
+                    currentScreen == "signer_review" -> confirmAbandonSignerRequest()
+                    currentScreen == "sent" || currentScreen == "broadcast" -> showDashboard()
+                    currentScreen == "roles" -> showParticipants()
+                    currentScreen == "roster" -> {
+                        RosterAdoptions.state.cancelPending()
+                        showParticipants()
+                    }
+                    else -> showDashboard()
+                }
+            }
+        })
+        showWelcome()
+        if (store.hasWallet()) refreshRate()
+    }
+
+    /** Device-credential fallback on API 24–29 (see [BiometricGate]). */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (BiometricGate.onActivityResult(requestCode, resultCode)) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Secrets are not kept in memory while the app is in the background.
+        store.lockSecrets()
+    }
+
+    override fun onDestroy() {
+        store.lockSecrets()
+        SigningApprovals.state.clear()
+        DeviceIdentity.clearInMemory()
+        // Out-of-band roster confirmation is memory-only and must not survive
+        // this activity/process.
+        RosterAdoptions.state.reset()
+        super.onDestroy()
+    }
+
+    // ---------- navigation ----------
+
+    private fun render(v: View) {
+        container.removeAllViews()
+        container.addView(v)
+    }
+
+    private fun showWelcome() {
+        currentScreen = "welcome"
+        val has = store.hasWallet()
+        val acc = store.account
+        val localSignerCount = if (acc != null) {
+            Roles.signerIds(acc.participants, acc.participantRoles, store.localShareIds()).size
+        } else {
+            0
+        }
+        val threshold = acc?.threshold ?: 2
+        val holdsEnough = acc != null && localSignerCount >= threshold
+        render(page(back = false, title = "Frost Wallet") {
+            addView(text("Frost Wallet", 30f, TEXT, bold = true))
+            addView(text("Shared treasury · FROST threshold", 14f, ACCENT))
+            addView(spacer(18))
+            addView(card {
+                addView(text("Spending is authorized by a FROST group key. No device ever holds the full spending key.", 13f, MUTED))
+                addView(spacer(8))
+                addView(text("Network: Zcash testnet · all funds are test-only.", 13f, WARN))
+            })
+            addView(spacer(16))
+            addView(card {
+                addView(text("HOW IT WORKS", 10f, MUTED, bold = true))
+                addView(spacer(6))
+                addView(text(
+                    if (holdsEnough) {
+                        "This device holds $localSignerCount of ${acc!!.participants.size} signing " +
+                            "shares (threshold $threshold), so it can authorize a payment alone. " +
+                            "That is a demo setup, not a distributed vault."
+                    } else {
+                        "Each participant holds one share. Any $threshold can approve a payment; " +
+                            "a device holding fewer than $threshold shares cannot move the money alone."
+                    },
+                    12f,
+                    if (holdsEnough) WARN else TEXT,
+                ))
+                addView(spacer(10))
+                addView(secondary("Learn more") { showHowItWorks() })
+            })
+            addView(spacer(20))
+            if (has) {
+                addView(primary("Open vault") { showDashboard() })
+                addView(spacer(10))
+            }
+            addView(primary(if (has) "Create another vault" else "Create shared vault") { showCreate() })
+            addView(spacer(10))
+            addView(secondary("Join with participant backup") { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) })
+            addView(spacer(10))
+            addView(secondary("Distributed DKG (3 devices)") { showDistributed() })
+            addView(spacer(10))
+            addView(secondary("Restore view-only (FVK)") { showRestore() })
+            addView(spacer(24))
+            addView(text("Server: ${store.account?.server ?: DEFAULT_SERVER}", 11f, MUTED))
+        })
+    }
+
+    // ---------- state cache, sync UX, friendly errors ----------
+
+    private fun prefs() = getSharedPreferences("zkf_wallet", MODE_PRIVATE)
+
+    private fun saveStatus(st: uniffi.frost_core_prototype.SyncStatus) {
+        prefs().edit()
+            .putInt("st_tip", st.chainTip.toInt())
+            .putInt("st_scanned", st.scanned.toInt())
+            .putLong("st_total", st.balanceZat.toLong())
+            .putLong("st_spendable", st.spendableZat.toLong())
+            .putLong("st_pending", st.pendingZat.toLong())
+            .putBoolean("st_synced", st.synced)
+            .putLong("st_time", System.currentTimeMillis())
+            .apply()
+    }
+
+    private fun loadCachedStatus(): uniffi.frost_core_prototype.SyncStatus? {
+        val p = prefs()
+        if (!p.contains("st_time")) return null
+        return uniffi.frost_core_prototype.SyncStatus(
+            p.getInt("st_tip", 0).toUInt(),
+            p.getInt("st_scanned", 0).toUInt(),
+            p.getLong("st_total", 0).toULong(),
+            p.getLong("st_spendable", 0).toULong(),
+            p.getLong("st_pending", 0).toULong(),
+            p.getBoolean("st_synced", false),
+        )
+    }
+
+    private fun agoText(): String {
+        val ms = System.currentTimeMillis() - prefs().getLong("st_time", 0)
+        if (ms <= 0) return L.t("just_now")
+        val min = ms / 60_000
+        return when {
+            min < 1 -> L.t("just_now")
+            min < 60 -> "$min ${L.t("min_ago")}"
+            else -> "${min / 60} ${L.t("h_ago")}"
+        }
+    }
+
+    private fun updateSyncText() {
+        val tv = tvSync ?: return
+        val st = status
+        val block = st?.scanned ?: 0u
+        val msg: String
+        var color = MUTED
+        when {
+            syncing -> msg = "${L.t("block").uppercase()} $block · ${L.t("syncing").uppercase()}"
+            syncError != null -> { msg = L.t("sync_error").uppercase(); color = DANGER }
+            st == null -> msg = L.t("not_synced").uppercase()
+            st.synced -> {
+                msg = "${L.t("block").uppercase()} $block · ${L.t("synced").uppercase()} ${agoText().uppercase()}"
+                color = GREEN
+            }
+            else -> msg = "${L.t("block").uppercase()} $block · ${L.t("scanning").uppercase()}"
+        }
+        tv.text = msg
+        tv.setTextColor(color)
+        dotSync?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(
+                when {
+                    syncing -> ACCENT
+                    syncError != null -> DANGER
+                    status?.synced == true -> GREEN
+                    else -> MUTED
+                },
+            )
+        }
+    }
+
+    private fun syncQuiet(force: Boolean = false) {
+        val acc = store.account ?: return
+        if (syncing) {
+            swipe?.isRefreshing = false
+            return
+        }
+        if (!force && lastSyncAge() < 120_000) return
+        syncing = true
+        updateSyncText()
+        io.execute {
+            try {
+                if (!acc.imported || acc.unifiedAddress.isEmpty()) {
+                    val va = walletImportVault(store.dbPath, acc.fvkHex, "Frost Wallet", acc.server)
+                    store.saveAccount(
+                        acc.copy(
+                            unifiedAddress = va.unifiedAddress,
+                            birthday = va.birthdayHeight.toInt(),
+                            imported = true,
+                        ),
+                    )
+                }
+                val st = walletSync(store.dbPath, acc.server)
+                main.post {
+                    syncing = false
+                    syncError = null
+                    status = st
+                    saveStatus(st)
+                    afterSync()
+                }
+            } catch (t: Throwable) {
+                main.post {
+                    syncing = false
+                    syncError = humanError(t)
+                    afterSync()
+                }
+            }
+        }
+    }
+
+    private fun lastSyncAge(): Long = System.currentTimeMillis() - prefs().getLong("st_time", 0)
+
+    private fun afterSync() {
+        swipe?.isRefreshing = false
+        updateSyncText()
+        when (currentScreen) {
+            "wallet" -> showDashboard(autoSync = false)
+            "history" -> showHistory()
+        }
+    }
+
+
+    private fun humanError(t: Throwable): String {
+        val raw = errText(t)
+        val spending = prefs().getLong("st_total", 0) > prefs().getLong("st_spendable", 0)
+        return when {
+            raw.contains("Insufficient balance") && spending ->
+                "Not enough spendable funds yet. Received notes need confirmations before they can be spent."
+            raw.contains("Insufficient balance") ->
+                "Not enough funds for this amount and fee."
+            raw.contains("PCZT has no spend") ->
+                "This transaction does not use the vault's funds. Sync again and retry."
+            raw.contains("Must scan blocks first") ->
+                "The wallet needs a few more blocks after its birthday. Sync again in a minute."
+            raw.contains("transport error") || raw.contains("Connection refused") || raw.contains("timed out") ->
+                "Cannot reach the server. Check the connection and retry."
+            raw.contains("relay timeout") ->
+                "The second participant did not respond in time."
+            raw.contains("Vault shares are locked") ->
+                "Confirm it's you with the device lock first."
+            raw.contains("is not available in this build") ->
+                raw
+            raw.contains("room-key authentication") ->
+                "Wrong room passphrase for this ceremony."
+            raw.contains("decryption failed") ->
+                "The other device used a different room passphrase."
+            raw.contains("Invalid testnet address") || raw.contains("invalid testnet address") ->
+                "That is not a valid Zcash testnet address."
+            else -> raw
+        }
+    }
+
+    // ---------- pending transactions ----------
+
+    private fun addPendingTx(txid: String, amountZat: Long, to: String, memo: String = "") {
+        val arr = try {
+            org.json.JSONArray(prefs().getString("pending_tx", "[]"))
+        } catch (_: Throwable) { org.json.JSONArray() }
+        arr.put(org.json.JSONObject().apply {
+            put("txid", txid)
+            put("amount", amountZat)
+            put("to", to)
+            put("memo", memo)
+            put("time", System.currentTimeMillis())
+        })
+        prefs().edit().putString("pending_tx", arr.toString()).apply()
+    }
+
+    private fun pendingTxs(): List<org.json.JSONObject> = try {
+        val arr = org.json.JSONArray(prefs().getString("pending_tx", "[]"))
+        (0 until arr.length()).map { arr.getJSONObject(it) }
+    } catch (_: Throwable) { emptyList() }
+
+    private fun clearPending(txid: String) {
+        val arr = try {
+            org.json.JSONArray(prefs().getString("pending_tx", "[]"))
+        } catch (_: Throwable) { return }
+        val out = org.json.JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optString("txid") != txid) out.put(o)
+        }
+        prefs().edit().putString("pending_tx", out.toString()).apply()
+    }
+
+    private fun shortTxid(txid: String): String =
+        if (txid.length <= 18) txid else "${txid.take(10)}…${txid.takeLast(6)}"
+
+    private fun dangerOutline(label: String, onClick: () -> Unit): View =
+        MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = label
+            textSize = 14f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
+            setTextColor(DANGER)
+            isAllCaps = false
+            strokeWidth = dp(1)
+            strokeColor = android.content.res.ColorStateList.valueOf(Color.parseColor("#5A3A3A"))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.TRANSPARENT)
+            cornerRadius = dp(26)
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
+            )
+        }
+
+    private fun dangerButton(label: String, onClick: () -> Unit): View =
+        MaterialButton(this).apply {
+            text = label
+            textSize = 14f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(DANGER)
+            cornerRadius = dp(26)
+            isAllCaps = false
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
+            )
+        }
+
+    private fun showDashboard(autoSync: Boolean = true) {
+        val acc = store.account
+        if (acc == null) { showWelcome(); return }
+        refreshRate()
+        val local = store.localShareIds()
+        val st = status ?: loadCachedStatus()
+        render(navPage("wallet", L.t("wallet"), onRefresh = { syncQuiet(force = true) }) {
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ledgerChip(
+                    if (acc.distributed) {
+                        L.t("testnet").uppercase() + " · " + L.t("distributed").uppercase()
+                    } else {
+                        L.t("testnet").uppercase()
+                    },
+                ))
+                addView(View(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                })
+                addView(text(
+                    if (local.isNotEmpty() && Roles.signerIds(acc.participants, acc.participantRoles, local).isEmpty()) {
+                        "AUDITOR · VIEW-ONLY"
+                    } else if (local.isNotEmpty()) {
+                        "${Roles.signerIds(acc.participants, acc.participantRoles, local).size} " +
+                            "${L.t("signers").uppercase()} ${L.t("on_device").uppercase()}"
+                    } else {
+                        L.t("watch_only").uppercase()
+                    },
+                    9f, MUTED, bold = true,
+                ).apply { letterSpacing = 0.12f })
+            })
+            deviceShareWarning()?.let { warning ->
+                addView(spacer(10))
+                addView(card { addView(text(warning, 11f, WARN)) })
+            }
+            addView(spacer(26))
+            addView(sectionLabel(L.t("balance")))
+            addView(spacer(6))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+                val amount = if (st != null) zec(st.balanceZat.toLong()).removeSuffix(" ZEC") else "—"
+                addView(text(amount, 46f, TEXT))
+                addView(text(" ZEC", 13f, MUTED).apply {
+                    letterSpacing = 0.12f
+                    setPadding(0, 0, 0, dp(10))
+                })
+            })
+            addView(spacer(6))
+            addView(LedgerRibbonView(this@MainActivity), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(12),
+            ))
+            addView(spacer(10))
+            val block = if (st != null) st.scanned else 0u
+            val statusText = when {
+                syncing -> "${L.t("block").uppercase()} $block · ${L.t("syncing").uppercase()}"
+                syncError != null -> L.t("sync_error").uppercase()
+                st == null -> L.t("not_synced").uppercase()
+                st.synced -> "${L.t("block").uppercase()} $block · ${L.t("synced").uppercase()} ${agoText().uppercase()}"
+                else -> "${L.t("block").uppercase()} $block · ${L.t("scanning").uppercase()}"
+            }
+            tvSync = text(
+                statusText, 10f,
+                when {
+                    syncing -> ACCENT
+                    syncError != null -> DANGER
+                    st?.synced == true -> GREEN
+                    else -> MUTED
+                },
+                mono = true,
+            ).apply { letterSpacing = 0.08f }
+            addView(tvSync)
+            val confirming = if (st != null) st.balanceZat.toLong() - st.spendableZat.toLong() else 0L
+            if (confirming > 0) {
+                addView(spacer(6))
+                addView(text(
+                    "${L.t("available").uppercase()} ${zec(st!!.spendableZat.toLong()).uppercase()} · ${zec(confirming).uppercase()} ${L.t("confirming").uppercase()}",
+                    9f, WARN, mono = true,
+                ).apply { letterSpacing = 0.06f })
+            }
+            val tenge = if (st != null) fiatText(st.balanceZat.toLong()) else null
+            if (tenge != null) {
+                addView(spacer(4))
+                addView(text(tenge, 12f, TEXT, mono = true))
+            }
+            addView(spacer(26))
+            addView(rule())
+            addView(spacer(16))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(bonePrimary(L.t("send"), R.drawable.arrow_out_24) { showSend() },
+                    LinearLayout.LayoutParams(0, dp(52), 1f))
+                addView(View(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(10), 1)
+                })
+                addView(secondary(L.t("receive"), R.drawable.arrow_in_24) { showReceive() },
+                    LinearLayout.LayoutParams(0, dp(52), 1f))
+            })
+            addView(spacer(10))
+            addView(secondary(L.t("invoice")) { showInvoice() })
+            addView(spacer(26))
+            addView(rule())
+            addView(spacer(16))
+            addView(rowBetween(
+                sectionLabel("Address"),
+                TextView(this@MainActivity).apply {
+                    text = L.t("copy").uppercase()
+                    textSize = 9f
+                    letterSpacing = 0.18f
+                    typeface = manrope(true)
+                    setTextColor(BONE)
+                    setPadding(dp(12), dp(4), 0, dp(4))
+                    contentDescription = "Copy address"
+                    setOnClickListener { copy(acc.unifiedAddress) }
+                },
+            ))
+            addView(spacer(8))
+            addView(text(acc.unifiedAddress.chunked(4).joinToString(" "), 11f, TEXT, mono = true).apply {
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setLineSpacing(0f, 1.6f)
+                setOnClickListener { showAddress(acc.unifiedAddress) }
+            })
+            addView(spacer(26))
+            addView(rule())
+            addView(spacer(16))
+            addView(rowBetween(
+                sectionLabel("${L.t("signers")} · ${acc.threshold} of ${acc.participants.size}"),
+                text(
+                    if (local.isEmpty()) L.t("watch_only").uppercase()
+                    else "${local.first()} ${L.t("local").uppercase()}",
+                    9f, MUTED, bold = true,
+                ).apply { letterSpacing = 0.12f },
+            ))
+            addView(spacer(12))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                acc.participants.forEach { id ->
+                    val isLocal = local.contains(id)
+                    val col = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
+                    }
+                    col.addView(TextView(this@MainActivity).apply {
+                        text = id
+                        textSize = 12f
+                        gravity = Gravity.CENTER
+                        typeface = manrope(true)
+                        setTextColor(if (isLocal) INK else MUTED)
+                        contentDescription = "Participant $id, ${roleFor(id)}, ${if (isLocal) L.t("local") else L.t("remote")}"
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            if (isLocal) {
+                                setColor(BONE)
+                            } else {
+                                setColor(Color.TRANSPARENT)
+                                setStroke(dp(1), BORDER)
+                            }
+                        }
+                    }, LinearLayout.LayoutParams(dp(40), dp(40)))
+                    col.addView(text(
+                        roleFor(id).uppercase(),
+                        8f, if (isLocal) TEXT else MUTED, bold = true,
+                    ).apply {
+                        letterSpacing = 0.14f
+                        setPadding(0, dp(6), 0, 0)
+                    })
+                    addView(col, LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                    ))
+                }
+            })
+            val localAuditors = Roles.auditorIds(acc.participants, acc.participantRoles, local)
+            if (localAuditors.isNotEmpty()) {
+                addView(spacer(8))
+                addView(text(
+                    "Auditor ${localAuditors.joinToString(", ")} is view-only on this device. " +
+                        "Roles are application policy; any ${acc.threshold} shares can still sign.",
+                    10f, MUTED,
+                ))
+            }
+            addView(spacer(18))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(secondary(L.t("participants")) { showParticipants() },
+                    LinearLayout.LayoutParams(0, dp(52), 1f))
+                addView(View(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(10), 1)
+                })
+                addView(secondary(L.t("signing")) { showSigning() },
+                    LinearLayout.LayoutParams(0, dp(52), 1f))
+            })
+            addView(spacer(26))
+            addView(rule())
+            addView(spacer(12))
+            addView(text("ZKF · SHARED VAULT · TESTNET", 8f, MUTED, mono = true).apply {
+                letterSpacing = 0.16f
+            })
+            addView(spacer(8))
+        })
+        if (autoSync && !syncing && syncError == null && (st == null || lastSyncAge() > 120_000)) {
+            syncQuiet()
+        }
+    }
+
+    private fun showCreate() {
+        currentScreen = "create"
+        val cosigner = CheckBox(this).apply {
+            text = "DEV ONLY: keep a second participant share on this device"
+            isChecked = false
+            setTextColor(TEXT)
+            textSize = 13f
+        }
+        render(page(title = "Create shared vault") {
+            addView(text("A real 2-of-3 DKG runs in Rust (RedPallas / Pallas-Blake2b). Each participant gets an independent share bound to the group Orchard key.", 13f, MUTED))
+            addView(spacer(14))
+            addView(card {
+                addView(text("What happens", 13f, TEXT, bold = true))
+                addView(spacer(6))
+                addView(text("1. DKG ceremony (3 participants, threshold 2)\n2. Orchard viewing material (nk, rivk) and FVK\n3. View-only wallet opened against testnet lightwalletd\n4. Shares sealed with Android Keystore at rest", 12f, MUTED))
+            })
+            addView(spacer(12))
+            addView(cosigner)
+            addView(spacer(6))
+            addView(text(
+                "One share per device by default: the other generated demo shares are not " +
+                    "saved, so this device can receive but cannot sign alone. Use " +
+                    "Distributed DKG to involve other devices. The dev option keeps a second " +
+                    "share here, so this device reaches the threshold and can sign by itself — " +
+                    "a demo shortcut, not a distributed vault.",
+                11f, MUTED,
+            ))
+            addView(spacer(18))
+            addView(primary("Run DKG and create vault") {
+                if (store.hasWallet()) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Replace existing vault?")
+                        .setMessage("This device already holds a vault. Creating a new one permanently removes the local shares and database. Export a backup first if needed.")
+                        .setPositiveButton("Replace") { _, _ ->
+                            requireUserAuth("Replace the existing vault") {
+                                store.forgetAll()
+                                createVault(cosigner.isChecked)
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    createVault(cosigner.isChecked)
+                }
+            })
+        })
+    }
+
+    private fun createVault(keepCosigner: Boolean) {
+        status = null
+        syncError = null
+        busy("Running DKG ceremony (Rust)…") {
+            walletCreateDb(store.dbPath)
+            val shares = runDkg(listOf(1.toUShort(), 2.toUShort(), 3.toUShort()))
+            val view = chooseViewingMaterial(shares[0].groupKeyHex())
+
+            var ua = ""
+            var addr = view.orchardAddressHex
+            var birthday = 0
+            var imported = false
+            try {
+                val va = walletImportVault(store.dbPath, view.fvkHex, "Frost Wallet", DEFAULT_SERVER)
+                ua = va.unifiedAddress
+                addr = va.orchardAddressHex
+                birthday = va.birthdayHeight.toInt()
+                imported = true
+            } catch (_: Throwable) {
+                // Offline: keep the vault; import retries on next sync.
+            }
+
+            val material = NewVaultMaterial(
+                shares = shares,
+                participants = listOf("01", "02", "03"),
+                threshold = 2,
+                fvkHex = view.fvkHex,
+                unifiedAddress = ua,
+                orchardAddressHex = addr,
+                birthday = birthday,
+                imported = imported,
+                distributed = false,
+                room = "",
+                primaryId = "01",
+                extraId = if (keepCosigner) "02" else null,
+            )
+            main.post {
+                hideBusy()
+                // The share is sealed only after a successful device auth; the
+                // DKG result stays in memory if the user cancels, so creation
+                // can be retried without re-running the ceremony.
+                commitNewVault(material)
+            }
+        }
+    }
+
+    private data class NewVaultMaterial(
+        val shares: List<Share>,
+        val participants: List<String>,
+        val threshold: Int,
+        val fvkHex: String,
+        val unifiedAddress: String,
+        val orchardAddressHex: String,
+        val birthday: Int,
+        val imported: Boolean,
+        val distributed: Boolean,
+        val room: String,
+        val primaryId: String,
+        val extraId: String? = null,
+    )
+
+    /**
+     * Persist a freshly created/joined vault. The wrap secret (and therefore
+     * every share) is sealed with an auth-bound Keystore key on API 30+, or
+     * with the documented legacy seal + app-level biometric gate on API 24–29.
+     */
+    private fun commitNewVault(material: NewVaultMaterial) {
+        pendingNewVault = material
+        authorizeNewSeal(
+            reason = "Store the new vault share",
+            onReady = { cipher ->
+                busy("Sealing the new share…") {
+                    try {
+                        walletCreateDb(store.dbPath)
+                        if (store.sealMode() == WalletStore.SealMode.NONE) store.adoptNewWrap(cipher)
+                        store.saveShare(material.primaryId, material.shares[0])
+                        if (material.extraId != null) {
+                            store.saveShare(material.extraId, material.shares[1])
+                        }
+                        store.saveAccount(
+                            VaultAccount(
+                                fvkHex = material.fvkHex,
+                                unifiedAddress = material.unifiedAddress,
+                                orchardAddressHex = material.orchardAddressHex,
+                                participants = material.participants,
+                                threshold = material.threshold,
+                                birthday = material.birthday,
+                                server = DEFAULT_SERVER,
+                                accountId = "",
+                                imported = material.imported,
+                                distributed = material.distributed,
+                                room = material.room,
+                                participantRoles = Roles.defaultRoles(material.participants),
+                            ),
+                        )
+                        store.appendAudit(
+                            localActor(),
+                            "vault_create",
+                            "-",
+                            "participants=${material.participants.joinToString(",")};" +
+                                "threshold=${material.threshold};distributed=${material.distributed}",
+                        )
+                        store.lockSecrets()
+                        pendingNewVault = null
+                        main.post {
+                            hideBusy()
+                            toast(
+                                if (material.distributed) {
+                                    "Joined ${material.threshold}-of-${material.participants.size} vault as participant ${material.primaryId}"
+                                } else {
+                                    "Vault created"
+                                },
+                            )
+                            showDashboard()
+                            doSync()
+                        }
+                    } catch (t: Throwable) {
+                        store.lockSecrets()
+                        main.post { hideBusy(); showError("Could not save the vault", t) }
+                    }
+                }
+            },
+            onFailed = { offerRetryNewVault(material) },
+        )
+    }
+
+    private fun offerRetryNewVault(material: NewVaultMaterial) {
+        if (pendingNewVault !== material) return
+        if (AuthSealer.supported() && BiometricGate.availability(this) != BiometricGate.Availability.READY) {
+            // Device lock cannot be used now: save explicitly with legacy sealing.
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Device lock unavailable")
+                .setMessage(
+                    "The new share could not be sealed with your device lock. " +
+                        "You can retry, or save with the legacy app seal (weaker: the " +
+                        "share is protected only by the app Keystore, not by your screen lock).",
+                )
+                .setPositiveButton("Retry") { _, _ -> commitNewVault(material) }
+                .setNegativeButton("Save with legacy seal") { _, _ ->
+                    saveNewVaultLegacy(material)
+                }
+                .setNeutralButton("Discard") { _, _ -> pendingNewVault = null }
+                .show()
+            return
+        }
+        AlertDialog.Builder(this@MainActivity)
+            .setTitle("Vault not saved")
+            .setMessage(
+                "The share was not sealed because authorization did not complete. " +
+                    "The DKG result is still in memory. Nothing was written to disk.",
+            )
+            .setPositiveButton("Retry authorization") { _, _ -> commitNewVault(material) }
+            .setNegativeButton("Save with legacy seal") { _, _ -> saveNewVaultLegacy(material) }
+            .setNeutralButton("Discard") { _, _ -> pendingNewVault = null }
+            .show()
+    }
+
+    private fun saveNewVaultLegacy(material: NewVaultMaterial) {
+        // Same path as commitNewVault but with the explicit legacy decision.
+        busy("Sealing the new share (legacy)…") {
+            try {
+                walletCreateDb(store.dbPath)
+                if (store.sealMode() == WalletStore.SealMode.NONE) store.adoptNewWrap(null)
+                store.saveShare(material.primaryId, material.shares[0])
+                if (material.extraId != null) store.saveShare(material.extraId, material.shares[1])
+                store.saveAccount(
+                    VaultAccount(
+                        fvkHex = material.fvkHex,
+                        unifiedAddress = material.unifiedAddress,
+                        orchardAddressHex = material.orchardAddressHex,
+                        participants = material.participants,
+                        threshold = material.threshold,
+                        birthday = material.birthday,
+                        server = DEFAULT_SERVER,
+                        accountId = "",
+                        imported = material.imported,
+                        distributed = material.distributed,
+                        room = material.room,
+                        participantRoles = Roles.defaultRoles(material.participants),
+                    ),
+                )
+                store.appendAudit(
+                    localActor(),
+                    "vault_create",
+                    "-",
+                    "participants=${material.participants.joinToString(",")};" +
+                        "threshold=${material.threshold};seal=legacy",
+                )
+                store.lockSecrets()
+                pendingNewVault = null
+                main.post {
+                    hideBusy()
+                    toast("Vault created (legacy seal)")
+                    showDashboard()
+                    doSync()
+                }
+            } catch (t: Throwable) {
+                store.lockSecrets()
+                main.post { hideBusy(); showError("Could not save the vault", t) }
+            }
+        }
+    }
+
+    private fun showRestore() {
+        currentScreen = "restore"
+        val fvk = input("Orchard FVK (hex, 192 chars)", mono = true)
+        render(page(title = "Restore view-only") {
+            addView(text("Restore the shared vault's Orchard full viewing key. This grants viewing only — sending still requires the threshold of FROST shares.", 13f, MUTED))
+            addView(spacer(12))
+            addView(fvk)
+            addView(spacer(12))
+            addView(primary("Restore") {
+                val hex = fvk.text.toString().trim()
+                if (hex.length != 192) { toast("FVK must be 96 bytes hex"); return@primary }
+                val server = store.account?.server ?: DEFAULT_SERVER
+                val run: () -> Unit = {
+                    status = null
+                    syncError = null
+                    busy("Importing view key…") {
+                        try {
+                            walletCreateDb(store.dbPath)
+                            val va = walletImportVault(store.dbPath, hex, "Restored Vault", server)
+                            store.saveAccount(
+                                VaultAccount(
+                                    fvkHex = hex,
+                                    unifiedAddress = va.unifiedAddress,
+                                    orchardAddressHex = va.orchardAddressHex,
+                                    participants = listOf("01", "02", "03"),
+                                    threshold = 2,
+                                    birthday = va.birthdayHeight.toInt(),
+                                    server = server,
+                                    accountId = "",
+                                    imported = true,
+                                ),
+                            )
+                            main.post { hideBusy(); toast("View-only vault restored"); showDashboard(); doSync() }
+                        } catch (t: Throwable) {
+                            main.post { hideBusy(); showError("Restore failed", t) { showRestore() } }
+                        }
+                    }
+                }
+                if (store.hasWallet()) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Replace existing vault?")
+                        .setMessage("Restoring replaces the local vault, shares and database on this device. Export a participant backup first if you may need to sign with the old vault.")
+                        .setPositiveButton("Replace") { _, _ ->
+                            requireUserAuth("Replace the existing vault") {
+                                store.forgetAll()
+                                run()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    run()
+                }
+            })
+        })
+    }
+
+    private fun onBackupPicked(uri: Uri) {
+        val text = try {
+            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        } catch (t: Throwable) { null }
+        if (text == null) { toast("Cannot read file"); return }
+        val pass = input("Backup passphrase", password = true)
+        AlertDialog.Builder(this)
+            .setTitle("Import participant backup")
+            .setMessage(
+                "Enter the passphrase used when this backup was exported. " +
+                    "Importing a share is a secret operation and will ask for the device lock.",
+            )
+            .setView(pass)
+            .setPositiveButton("Import") { _, _ ->
+                val passphrase = pass.text.toString()
+                val start: (Cipher?) -> Unit = { cipher ->
+                    importPackageWithAuth(text, passphrase, cipher)
+                }
+                if (store.sealMode() == WalletStore.SealMode.NONE) {
+                    authorizeNewSeal("Import participant share", onReady = start, onFailed = {})
+                } else {
+                    authorizeSecrets("Import participant share") { start(null) }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun importPackageWithAuth(text: String, passphrase: String, newWrapCipher: Cipher?) {
+        busy("Decrypting share (Argon2id)…") {
+            try {
+                val participant = try {
+                    org.json.JSONObject(text).optString("participant")
+                } catch (_: Throwable) {
+                    ""
+                }
+                store.importPackage(text, passphrase, newWrapCipher)
+                val acc = store.account ?: error("No vault after import")
+                try {
+                    walletCreateDb(store.dbPath)
+                    walletImportVault(store.dbPath, acc.fvkHex, "Frost Wallet", acc.server)
+                } catch (_: Throwable) { }
+                store.appendAudit(localActor(), "share_import", "-", "participant=$participant")
+                store.lockSecrets()
+                main.post { hideBusy(); toast("Vault imported"); showDashboard(); doSync() }
+            } catch (t: Throwable) {
+                store.lockSecrets()
+                main.post { hideBusy(); showError("Import failed", t) }
+            }
+        }
+    }
+
+    private fun showReceive() {
+        currentScreen = "receive"
+        val acc = store.account ?: return
+        render(page(title = L.t("receive")) {
+            addView(text("Orchard-only unified address on testnet", 12f, MUTED))
+            addView(spacer(12))
+            addView(card {
+                val qr = qrBitmap(acc.unifiedAddress)
+                if (qr != null) {
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageBitmap(qr)
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(260),
+                        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+                        setPadding(0, dp(6), 0, dp(10))
+                    })
+                }
+                addView(text(acc.unifiedAddress, 12f, TEXT))
+            })
+            addView(spacer(12))
+            addView(primary("Copy address") { copy(acc.unifiedAddress) })
+            addView(spacer(10))
+            addView(text("Raw Orchard receiver:\n${acc.orchardAddressHex}", 11f, MUTED, mono = true))
+            addView(spacer(10))
+            addView(text("Only testnet funds. Send tZEC from a faucet or another testnet wallet, then press Sync.", 11f, WARN))
+        })
+    }
+
+    /**
+     * Display label for a participant, from the account's role policy.
+     * Unknown/legacy accounts fall back to [Roles] defaults.
+     */
+    /**
+     * Address passed to the signer inspector. The FFI field is named
+     * `vaultAddressHex` and PCZT outputs carry raw Orchard receivers, so prefer
+     * the raw hex form and fall back to the unified address.
+     */
+    private fun vaultAddressForInspection(acc: VaultAccount?): String =
+        acc?.orchardAddressHex?.takeIf { it.isNotBlank() }
+            ?: acc?.unifiedAddress.orEmpty()
+
+    /**
+     * Honest warning when this device alone reaches the signing threshold.
+     * Roles and "distributed" labels do not change this fact.
+     */
+    private fun deviceShareWarning(): String? {
+        val acc = store.account ?: return null
+        val signers = Roles.signerIds(acc.participants, acc.participantRoles, store.localShareIds())
+        if (signers.size < acc.threshold) return null
+        return "This device holds ${signers.size} of ${acc.participants.size} signing shares " +
+            "(threshold ${acc.threshold}) and can sign alone. That is a demo setup, not a distributed vault."
+    }
+
+    private fun roleFor(id: String): String {
+        val acc = store.account
+        val role = Roles.roleOf(
+            acc?.participants ?: emptyList(),
+            acc?.participantRoles ?: emptyMap(),
+            id,
+        )
+        return roleLabel(role)
+    }
+
+    private fun roleLabel(role: ParticipantRole): String {
+        val key = "role_${role.id}"
+        val localized = L.t(key)
+        return if (localized == key) role.defaultLabel else localized
+    }
+
+    private fun fiatText(zat: Long): String? {
+        if (fiatCurrency != "kzt" && fiatCurrency != "usd") return null
+        val demo = prefs().getBoolean("rate_demo", false)
+        val suffix = if (demo) " · demo" else ""
+        return if (fiatCurrency == "kzt") {
+            val rate = if (rateKzt > 0.0) rateKzt else prefs().getFloat("rate_kzt", 0f).toDouble()
+            if (rate <= 0.0) return null
+            "\u2248 " + String.format(java.util.Locale.US, "%,.0f", zat / 1e8 * rate)
+                .replace(',', ' ') + " \u20B8" + suffix
+        } else {
+            val rate = if (rateUsd > 0.0) rateUsd else prefs().getFloat("rate_usd", 0f).toDouble()
+            if (rate <= 0.0) return null
+            "\u2248 $" + String.format(java.util.Locale.US, "%.2f", zat / 1e8 * rate) + suffix
+        }
+    }
+
+    private fun refreshRate() {
+        if (fiatCurrency != "kzt" && fiatCurrency != "usd") return
+        val cachedK = prefs().getFloat("rate_kzt", 0f).toDouble()
+        val cachedU = prefs().getFloat("rate_usd", 0f).toDouble()
+        val age = System.currentTimeMillis() - prefs().getLong("rate_time", 0)
+        if (cachedK > 0.0 && cachedU > 0.0 && age < 10 * 60_000) {
+            rateKzt = cachedK
+            rateUsd = cachedU
+            return
+        }
+        io.execute {
+            try {
+                val url = java.net.URL(
+                    "https://api.coingecko.com/api/v3/simple/price?ids=zcash&vs_currencies=kzt,usd",
+                )
+                val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val zec = org.json.JSONObject(body).getJSONObject("zcash")
+                val kzt = zec.getDouble("kzt")
+                val usd = zec.getDouble("usd")
+                prefs().edit()
+                    .putFloat("rate_kzt", kzt.toFloat())
+                    .putFloat("rate_usd", usd.toFloat())
+                    .putLong("rate_time", System.currentTimeMillis())
+                    .putBoolean("rate_demo", false)
+                    .apply()
+                rateKzt = kzt
+                rateUsd = usd
+                main.post { if (currentScreen == "wallet") showDashboard(autoSync = false) }
+            } catch (_: Throwable) {
+                val fallbackK = cachedK.takeIf { it > 0.0 } ?: 309_500.0
+                val fallbackU = cachedU.takeIf { it > 0.0 } ?: 570.0
+                rateKzt = fallbackK
+                rateUsd = fallbackU
+                prefs().edit()
+                    .putFloat("rate_kzt", fallbackK.toFloat())
+                    .putFloat("rate_usd", fallbackU.toFloat())
+                    .putLong("rate_time", System.currentTimeMillis())
+                    .putBoolean("rate_demo", true)
+                    .apply()
+                main.post { if (currentScreen == "wallet") showDashboard(autoSync = false) }
+            }
+        }
+    }
+
+    data class Zip321(val address: String, val amount: String?, val memo: String?)
+
+    private fun parseZecInput(text: String): ULong =
+        parseZec(text.trim().replace(',', '.'))
+
+    private fun parseZip321(raw: String): Zip321? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("zcash:", ignoreCase = true)) return null
+        val rest = trimmed.substring(6)
+        val q = rest.indexOf('?')
+        val address = (if (q >= 0) rest.substring(0, q) else rest).trim()
+        if (address.isEmpty()) return null
+        var amount: String? = null
+        var memo: String? = null
+        if (q >= 0) {
+            rest.substring(q + 1).split('&').forEach { pair ->
+                val kv = pair.split('=', limit = 2)
+                if (kv.size == 2) {
+                    when (kv[0]) {
+                        "amount" -> amount = kv[1]
+                        "memo" -> memo = try {
+                            val flags = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+                            String(Base64.decode(kv[1], flags), Charsets.UTF_8)
+                        } catch (_: Throwable) {
+                            try {
+                                String(Base64.decode(kv[1], Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
+                            } catch (_: Throwable) { null }
+                        }
+                    }
+                }
+            }
+        }
+        return Zip321(address, amount, memo)
+    }
+
+    private fun shareText(text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, L.t("share")))
+    }
+
+    private fun invoiceList(): MutableList<org.json.JSONObject> = try {
+        val arr = org.json.JSONArray(prefs().getString("invoices", "[]"))
+        (0 until arr.length()).map { arr.getJSONObject(it) }.toMutableList()
+    } catch (_: Throwable) {
+        mutableListOf()
+    }
+
+    private fun saveInvoices(list: List<org.json.JSONObject>) {
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(it) }
+        prefs().edit().putString("invoices", arr.toString()).apply()
+    }
+
+    private fun saveInvoice(amountZat: Long, memo: String, uri: String, tip: Long) {
+        val list = invoiceList()
+        list.add(0, org.json.JSONObject().apply {
+            put("id", System.currentTimeMillis())
+            put("amount", amountZat)
+            put("memo", memo)
+            put("uri", uri)
+            put("tip", tip)
+            put("paid", "")
+            put("created", System.currentTimeMillis())
+        })
+        saveInvoices(list.take(20))
+    }
+
+    private fun showInvoiceQr(uri: String, amountZat: Long, memo: String, paid: Boolean) {
+        currentScreen = "invoice_result"
+        render(page(title = L.t("invoice"), backTo = { showHistory() }) {
+            addView(card {
+                addView(text(zec(amountZat), 30f, TEXT, bold = true))
+                if (memo.isNotEmpty()) addView(text(memo, 13f, MUTED))
+                addView(spacer(6))
+                addView(text(
+                    if (paid) L.t("confirmed").uppercase() else L.t("open").uppercase(),
+                    11f, if (paid) GREEN else WARN, bold = true,
+                ))
+                addView(spacer(10))
+                val qr = qrBitmap(uri)
+                if (qr != null) {
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageBitmap(qr)
+                        contentDescription = "Invoice QR code"
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(260),
+                        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+                        setPadding(0, dp(6), 0, dp(10))
+                    })
+                } else {
+                    addView(text("QR too dense — share the link instead", 11f, WARN))
+                }
+                addView(text(uri, 11f, TEXT, mono = true))
+            })
+            addView(spacer(12))
+            addView(bonePrimary(L.t("share")) { shareText(uri) })
+            addView(spacer(8))
+            addView(secondary(L.t("copy")) { copy(uri) })
+            addView(spacer(10))
+            addView(text("Saved to Invoices · see History", 10f, MUTED))
+        })
+    }
+
+    private fun showInvoice() {
+        currentScreen = "invoice"
+        val acc = store.account ?: return
+        val amount = input("Amount in ZEC", mono = true).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val memo = input("Memo / order #")
+        render(page(title = L.t("invoice"), backTo = { showDashboard() }) {
+            addView(text(
+                "ZIP-321 invoice: the customer scans the QR and pays the shared vault directly. The memo carries the order number.",
+                12f, MUTED,
+            ))
+            addView(spacer(14))
+            addView(amount)
+            addView(spacer(8))
+            addView(memo)
+            addView(spacer(10))
+            val zat = try { parseZecInput(amount.text.toString()) } catch (_: Throwable) { 0uL }
+            val tg = if (zat > 0uL) fiatText(zat.toLong()) else null
+            if (tg != null) addView(text(tg, 12f, MUTED, mono = true))
+            addView(spacer(14))
+            addView(bonePrimary(L.t("create_invoice")) {
+                buildInvoice(acc, amount.text.toString(), memo.text.toString())
+            })
+        })
+    }
+
+    private fun buildInvoice(acc: VaultAccount, amountText: String, memoText: String) {
+        val zat = try { parseZecInput(amountText) } catch (t: Throwable) {
+            toast("Enter a valid amount"); return
+        }
+        if (zat == 0uL) { toast("Amount must be greater than zero"); return }
+        val amountZec = String.format(java.util.Locale.US, "%.8f", zat.toDouble() / 1e8)
+            .trimEnd('0').trimEnd('.')
+        val params = mutableListOf("amount=$amountZec")
+        val memo = memoText.trim().take(64)
+        if (memo.isNotEmpty()) {
+            val b64 = Base64.encodeToString(
+                memo.toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+            )
+            params.add("memo=$b64")
+        }
+        val uri = "zcash:${acc.unifiedAddress}?" + params.joinToString("&")
+        currentScreen = "invoice_result"
+        saveInvoice(zat.toLong(), memo, uri, status?.chainTip?.toLong() ?: 0L)
+        render(page(title = L.t("invoice"), backTo = { showHistory() }) {
+            addView(card {
+                addView(text(zec(zat.toLong()), 30f, TEXT, bold = true))
+                if (memo.isNotEmpty()) addView(text(memo, 13f, MUTED))
+                addView(spacer(4))
+                addView(text(
+                    L.t("open").uppercase() + " · " + L.t("testnet").uppercase(),
+                    10f, WARN, bold = true,
+                ))
+                addView(spacer(10))
+                val qr = qrBitmap(uri)
+                if (qr != null) {
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageBitmap(qr)
+                        contentDescription = "Invoice QR code"
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(260),
+                        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+                        setPadding(0, dp(6), 0, dp(10))
+                    })
+                } else {
+                    addView(text("QR too dense — share the link instead", 11f, WARN))
+                }
+                addView(text(uri, 11f, TEXT, mono = true))
+            })
+            addView(spacer(12))
+            val tg = fiatText(zat.toLong())
+            if (tg != null) addView(text(tg, 12f, MUTED, mono = true))
+            addView(spacer(12))
+            addView(bonePrimary(L.t("share")) { shareText(uri) })
+            addView(spacer(8))
+            addView(secondary(L.t("copy")) { copy(uri) })
+        })
+    }
+
+    private fun showSend() {
+        val addr = input("Recipient testnet address", mono = true)
+        val amount = input("Amount in ZEC", mono = true).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val memo = input(L.t("memo") + " (optional)")
+        val valid = text("", 11f, MUTED)
+        val check: () -> Unit = {
+            val a = addr.text.toString().trim()
+            when {
+                a.isEmpty() -> { valid.text = ""; valid.setTextColor(MUTED) }
+                validateAddress(a) -> {
+                    val kind = try { addressKind(a) } catch (_: Throwable) { "unified" }
+                    when (kind) {
+                        "unified" -> {
+                            valid.text = "\u2713 Unified \u00b7 shielded"
+                            valid.setTextColor(GREEN)
+                        }
+                        "sapling" -> {
+                            valid.text = "\u26a0 Sapling \u00b7 legacy shielded"
+                            valid.setTextColor(WARN)
+                        }
+                        else -> {
+                            valid.text = "\u26a0 Transparent \u00b7 public transaction"
+                            valid.setTextColor(WARN)
+                        }
+                    }
+                }
+                else -> {
+                    valid.text = "\u2717 Invalid testnet address"
+                    valid.setTextColor(DANGER)
+                }
+            }
+        }
+        addr.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { check() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        render(navPage("send", L.t("send")) {
+            addView(text("Send from the shared vault. Two of three signers authorize the transaction; the third can be offline.", 12f, MUTED))
+            addView(spacer(14))
+            addView(addr)
+            addView(spacer(4))
+            addView(valid)
+            addView(spacer(8))
+            addView(secondary(L.t("paste")) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                if (clip.isNotEmpty()) {
+                    val invoice = parseZip321(clip)
+                    if (invoice != null) {
+                        addr.setText(invoice.address)
+                        invoice.amount?.let { amount.setText(it) }
+                        invoice.memo?.let { memo.setText(it) }
+                        check()
+                        toast("Invoice loaded")
+                    } else {
+                        addr.setText(clip)
+                        check()
+                    }
+                }
+            })
+            addView(spacer(12))
+            addView(amount)
+            addView(spacer(8))
+            addView(secondary("Use maximum") {
+                val st = status
+                if (st == null) { toast("Sync first to know the spendable balance"); return@secondary }
+                val max = st.spendableZat.toLong() - 10_000
+                if (max <= 0) { toast("Nothing spendable yet"); return@secondary }
+                amount.setText(String.format(java.util.Locale.US, "%.8f", max / 1e8).trimEnd('0').trimEnd('.'))
+            })
+            addView(spacer(10))
+            addView(memo)
+            addView(spacer(16))
+            addView(primary(L.t("review")) {
+                val a = addr.text.toString().trim()
+                if (!validateAddress(a)) { toast("Enter a valid testnet address"); return@primary }
+                val zat = try { parseZecInput(amount.text.toString()) } catch (t: Throwable) {
+                    toast("Enter a valid amount"); return@primary
+                }
+                if (zat == 0uL) { toast("Amount must be greater than zero"); return@primary }
+                val st = status
+                if (st != null) {
+                    val spendable = st.spendableZat.toLong()
+                    val total = st.balanceZat.toLong()
+                    val need = zat.toLong() + 10_000
+                    if (need > spendable) {
+                        val message = if (total > spendable) {
+                            "You have ${zec(total)}, but only ${zec(spendable)} is spendable right now.\n\nReceived notes need 10 confirmations before they can be spent. Pull to refresh in a few minutes."
+                        } else {
+                            "Not enough funds: this transaction needs about ${zec(need)} (amount + fee), spendable ${zec(spendable)}."
+                        }
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Funds not spendable yet")
+                            .setMessage(message)
+                            .setPositiveButton("OK", null)
+                            .show()
+                        return@primary
+                    }
+                }
+                lastSendTo = a
+                lastSendAmount = zat.toLong()
+                lastSendMemo = memo.text.toString().trim()
+                busy("Selecting notes and building the transaction…") {
+                    try {
+                        val prop = walletProposePczt(
+                            store.dbPath,
+                            a,
+                            zat,
+                            lastSendMemo.ifEmpty { null },
+                        )
+                        pendingProposal = prop
+                        main.post { hideBusy(); showReview(prop) }
+                    } catch (t: Throwable) {
+                        main.post { hideBusy(); showError("Cannot build transaction", t) { showSend() } }
+                    }
+                }
+            })
+        })
+    }
+
+    private fun showReview(prop: PcztProposal) {
+        currentScreen = "review"
+        val acc = store.account
+        val fee = prop.feeZat.toLong()
+        val participants = acc?.participants ?: emptyList()
+        val roles = acc?.participantRoles ?: emptyMap()
+        val localIds = store.localShareIds()
+        val localSigners = Roles.signerIds(participants, roles, localIds)
+        val localAuditors = Roles.auditorIds(participants, roles, localIds)
+        val threshold = acc?.threshold ?: 2
+        val inspectionBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        render(page(title = "Review", backTo = { showSend() }) {
+            addView(card {
+                addView(text("TO", 10f, MUTED, bold = true))
+                addView(text(lastSendTo.chunked(4).joinToString(" "), 11f, TEXT, mono = true).apply {
+                    setOnClickListener { copy(lastSendTo) }
+                })
+                addView(text(L.t("tap_copy"), 9f, MUTED))
+                addView(spacer(8))
+                if (lastSendMemo.isNotEmpty()) kv(L.t("memo"), lastSendMemo)
+                kv("Amount", zec(lastSendAmount))
+                kv("Network fee", zec(fee))
+                kv("Total", zec(lastSendAmount + fee))
+                kv("Signers", "$threshold of ${participants.size}")
+            })
+            addView(spacer(14))
+            addView(sectionLabel("Signer inspection"))
+            addView(spacer(6))
+            addView(inspectionBox)
+            addView(spacer(12))
+            var detailsOpen = false
+            val details = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                setPadding(0, dp(8), 0, 0)
+            }
+            details.addView(text("Shielded spends: ${prop.spends.size}", 11f, MUTED))
+            details.addView(text("Sighash: ${prop.sighashHex}", 10f, MUTED, mono = true))
+            addView(secondary("Technical details") {
+                detailsOpen = !detailsOpen
+                details.visibility = if (detailsOpen) View.VISIBLE else View.GONE
+            })
+            addView(details)
+            addView(spacer(14))
+            when {
+                localSigners.size >= threshold ->
+                    addView(primary("Sign with FROST · $threshold of ${participants.size}") {
+                        signProposal(prop, localSigners.take(threshold))
+                    })
+
+                localSigners.isEmpty() && localAuditors.isNotEmpty() -> {
+                    addView(text(
+                        "This device holds only auditor share(s): " +
+                            "${localAuditors.joinToString(", ")}. Auditor shares are view-only " +
+                            "in this app and cannot sign.",
+                        12f, WARN,
+                    ))
+                    addView(spacer(10))
+                    addView(secondary("Roles & policy") { showRoles() })
+                }
+
+                acc?.distributed == true && localSigners.isNotEmpty() -> {
+                    addView(text(
+                        "The second signer is on another device. Start the signer screen there, " +
+                            "then continue here.",
+                        12f, WARN,
+                    ))
+                    addView(spacer(10))
+                    addView(secondary("Sign distributed (2-of-3)") { askDistributedPass(prop) })
+                }
+
+                else -> addView(text(
+                    "A signing share from another participant is required to reach $threshold signers.",
+                    12f, WARN,
+                ))
+            }
+            addView(spacer(12))
+            addView(text("Roles are application policy. " + Roles.DISCLAIMER, 10f, MUTED))
+        })
+
+        val akHex = acc?.fvkHex?.take(64) ?: ""
+        val address = vaultAddressForInspection(acc)
+        if (akHex.isEmpty()) return
+        io.execute {
+            val inspected = try {
+                SecurityBridge.inspect(prop.pczt, akHex, address)
+            } catch (t: Throwable) {
+                null
+            }
+            main.post {
+                if (currentScreen == "review" && pendingProposal === prop) {
+                    renderLocalInspection(inspectionBox, inspected, prop)
+                }
+            }
+        }
+    }
+
+    /**
+     * Local (self-built) proposal: show what the signer inspection sees and
+     * cross-check the sighash. This view is informational; the hard refusal is
+     * enforced again inside [signProposal] and by Rust.
+     */
+    private fun renderLocalInspection(
+        box: LinearLayout,
+        view: SignerTxViewData?,
+        prop: PcztProposal,
+    ) {
+        box.removeAllViews()
+        if (view == null) {
+            box.addView(text(
+                "Signer inspection is unavailable in this build (Rust bindings not " +
+                    "regenerated). Signing is disabled: this device will not use a share " +
+                    "for a transaction it cannot display.",
+                11f, WARN,
+            ))
+            return
+        }
+        val acc = store.account
+        val decision = ReviewPolicy.evaluate(
+            view = view,
+            expectedAkHex = acc?.fvkHex?.take(64) ?: "",
+            vaultAddress = vaultAddressForInspection(acc),
+        )
+        val sighashMismatch = view.sighashHex.isNotBlank() &&
+            !view.sighashHex.equals(prop.sighashHex, ignoreCase = true)
+
+        box.addView(text("Parsed locally from the PCZT", 11f, GREEN))
+        box.addView(spacer(4))
+        box.addView(text("Network: ${view.network.ifBlank { "not reported" }}", 11f, TEXT))
+        box.addView(text("Recipient: ${view.recipient.ifBlank { "not reported" }}", 11f, TEXT, mono = true))
+        box.addView(text("Amount: ${ReviewPolicy.zec(view.amountZat)}", 11f, TEXT))
+        box.addView(text("Fee: ${ReviewPolicy.zec(view.feeZat)}", 11f, TEXT))
+        if (view.memo.isNotBlank()) box.addView(text("Memo: ${view.memo}", 11f, TEXT))
+        box.addView(text("Outputs: ${view.outputs.size} · spends: ${view.spends}", 11f, MUTED))
+        if (decision.changeDetected) box.addView(text("Change output identified as the vault address.", 11f, MUTED))
+        if (view.unknownOutputs.isNotEmpty()) {
+            box.addView(text("Unknown outputs: ${view.unknownOutputs.size}. Signing will be refused.", 11f, DANGER))
+        }
+        if (sighashMismatch) {
+            box.addView(text("Sighash mismatch: the PCZT changed after the proposal. Signing will be refused.", 11f, DANGER))
+        }
+        decision.warnings.forEach { warning ->
+            box.addView(spacer(4))
+            box.addView(text(warning, 10f, WARN))
+        }
+    }
+
+    private fun showError(title: String, t: Throwable, retry: (() -> Unit)? = null) {
+        val builder = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(humanError(t))
+        if (retry != null) {
+            builder.setPositiveButton("Retry") { _, _ -> retry() }
+            builder.setNegativeButton("Close", null)
+        } else {
+            builder.setPositiveButton("Close", null)
+        }
+        builder.show()
+    }
+
+    /**
+     * Hard review-first gate for **any** path that consumes a proposal.
+     *
+     * Returns null (and shows the reason) when the PCZT cannot be inspected,
+     * when the signer-inspection binding is missing, or when the parsed
+     * transaction disagrees with the reviewed intent. There is deliberately no
+     * fallback: if this device cannot show what it signs, it does not sign.
+     */
+    private fun inspectedProposalOrRefuse(prop: PcztProposal): SignerTxViewData? {
+        val acc = store.account ?: run {
+            toast("No vault")
+            return null
+        }
+        val ak = acc.fvkHex.take(64)
+        val address = vaultAddressForInspection(acc)
+        val view = try {
+            SecurityBridge.inspect(prop.pczt, ak, address)
+        } catch (t: Throwable) {
+            showRefusalDialog("Signer inspection failed", errText(t))
+            return null
+        }
+        val decision = ReviewPolicy.evaluate(view, ak, address)
+        val sighashOk = view.sighashHex.isNotBlank() &&
+            view.sighashHex.equals(prop.sighashHex, ignoreCase = true)
+        val reasons = mutableListOf<String>()
+        reasons.addAll(decision.reasons)
+        if (!sighashOk) reasons.add("The inspected sighash does not match the proposal.")
+        if (reasons.isNotEmpty()) {
+            showRefusalDialog("Refusing to sign", reasons.joinToString("\n\n") { "• $it" })
+            return null
+        }
+        return view
+    }
+
+    private fun showRefusalDialog(title: String, reason: String) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage("$reason\n\nNothing was signed.")
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    /**
+     * Local multi-share signing. Gated by the device authentication bound to
+     * the wrap secret; the PCZT must pass signer inspection first.
+     */
+    private fun signProposal(prop: PcztProposal, signerIds: List<String>) {
+        val acc = store.account ?: return toast("No vault")
+        val threshold = acc.threshold
+        val ids = signerIds.filter { Roles.canSign(acc.participants, acc.participantRoles, it) }
+        if (ids.size < threshold) {
+            toast("Not enough signing shares on this device (auditor shares cannot sign)")
+            return
+        }
+        if (inspectedProposalOrRefuse(prop) == null) return
+
+        authorizeSecrets("Sign transaction") {
+            busy("FROST round 1/2 · sharing and aggregating…") {
+                try {
+                    val useIds = ids.take(threshold)
+                    val entryIds = useIds.map { it.toInt().toUShort() }
+                    val shares = useIds.map { store.shareFor(it) }
+                    var pczt = prop.pczt
+                    for (spend in prop.spends) {
+                        val signers = shares.map { Signer(it) }
+                        val commitments = signers.map { it.commit() }
+                        val session = Session(prop.sighashHex, spend.alphaHex, shares[0])
+                        val pkg = session.buildPackageWithIds(entryIds, commitments)
+                        val sigShares = signers.mapIndexed { i, signer ->
+                            // Prefer the checked round-2 call (Rust cross-checks
+                            // the expected sighash); fall back only if absent.
+                            SecurityBridge.signShareChecked(
+                                signer, pkg, spend.alphaHex, prop.sighashHex,
+                            ) ?: signer.signWithAlpha(pkg, spend.alphaHex)
+                        }
+                        for (i in signers.indices) {
+                            val ok = signers[i].verifyShare(
+                                pkg, sigShares[i], shares[i].verifyingShareHex(), spend.alphaHex,
+                            )
+                            if (!ok) error("signature share $i failed verification")
+                        }
+                        val sig = session.aggregateWithIds(entryIds, pkg, sigShares)
+                        val rk = session.randomizedGroupKeyHex()
+                        if (!session.verifyFinal(sig, rk)) error("aggregated signature does not verify")
+                        if (sig.size != 64) error("unexpected signature length")
+                        pczt = applySpendSignature(pczt, prop.sighashHex, spend.actionIndex, sig.toHex(), spend.pool)
+                    }
+                    main.post {
+                        hideBusy()
+                        busy("Generating Halo2 proofs (may take a minute)…") {
+                            try {
+                                val tx = proveAndExtract(pczt)
+                                lastTx = tx.txBytes
+                                lastTxid = tx.txidHex
+                                logSigning(prop.sighashHex, tx.txidHex, "proved")
+                                store.lockSecrets()
+                                main.post { hideBusy(); showBroadcast(tx.txidHex, tx.txBytes.size) }
+                            } catch (t: Throwable) {
+                                store.lockSecrets()
+                                main.post { hideBusy(); showError("Proving failed", t) }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    store.lockSecrets()
+                    main.post { hideBusy(); showError("Signing failed", t) }
+                }
+            }
+        }
+    }
+
+    private fun showBroadcast(txid: String, size: Int) {
+        currentScreen = "broadcast"
+        val fee = pendingProposal?.feeZat?.toLong() ?: 0
+        render(page(title = "Ready to send", backTo = { showDashboard() }) {
+            addView(card {
+                addView(text("Signed, proved and extracted", 15f, ACCENT, bold = true))
+                addView(spacer(10))
+                kv("To", shortTxid(lastSendTo))
+                if (lastSendMemo.isNotEmpty()) kv(L.t("memo"), lastSendMemo)
+                kv("Amount", zec(lastSendAmount))
+                kv("Fee", zec(fee))
+                kv("Size", "$size bytes")
+                addView(spacer(10))
+                addView(text("TXID", 10f, MUTED, bold = true))
+                addView(text(txid, 11f, TEXT, mono = true))
+            })
+            addView(spacer(12))
+            addView(text("Broadcasting is irreversible. The transaction is submitted to lightwalletd as-is.", 12f, MUTED))
+            addView(spacer(14))
+            addView(primary("Broadcast now") { confirmBroadcast() })
+            addView(spacer(8))
+            addView(secondary("Not now") { showDashboard() })
+        })
+    }
+
+    private fun confirmBroadcast() {
+        val fee = pendingProposal?.feeZat?.toLong() ?: 0
+        AlertDialog.Builder(this)
+            .setTitle("Broadcast transaction?")
+            .setMessage("Send ${zec(lastSendAmount)} to ${shortTxid(lastSendTo)}\nFee ${zec(fee)}\n\nThis cannot be undone.")
+            .setPositiveButton("Broadcast") { _, _ -> doBroadcast() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun doBroadcast() {
+        val tx = lastTx ?: return
+        val txid = lastTxid ?: ""
+        busy("Broadcasting to testnet…") {
+            try {
+                val res = walletBroadcast(tx, store.account?.server ?: DEFAULT_SERVER)
+                addPendingTx(txid, lastSendAmount, lastSendTo, lastSendMemo)
+                main.post {
+                    hideBusy()
+                    showSent(txid, res)
+                }
+            } catch (t: Throwable) {
+                main.post { hideBusy(); showError("Broadcast failed", t) { doBroadcast() } }
+            }
+        }
+    }
+
+    private fun showSent(txid: String, res: String) {
+        currentScreen = "sent"
+        lastTx = null
+        pendingProposal = null
+        render(page(title = "Sent", backTo = { showHistory() }) {
+            addView(card {
+                addView(text("Broadcast accepted", 16f, GREEN, bold = true))
+                addView(spacer(8))
+                addView(text(if (res == "accepted") "The transaction was accepted by lightwalletd." else res, 12f, MUTED))
+                addView(spacer(10))
+                kv("Amount", zec(lastSendAmount))
+                kv("Status", "Pending")
+                addView(spacer(10))
+                addView(text(txid, 11f, TEXT, mono = true))
+            })
+            addView(spacer(14))
+            addView(primary("View history") { showHistory() })
+            addView(spacer(8))
+            addView(secondary("Back to wallet") { showDashboard() })
+        })
+    }
+
+    data class HistItem(
+        val txid: String,
+        val amount: Long,
+        val height: Long,
+        val fee: Long?,
+        val pending: Boolean,
+        val to: String?,
+        val memo: String? = null,
+    )
+
+    private fun showHistory() {
+        currentScreen = "history"
+        val rows = try {
+            walletHistory(store.dbPath)
+        } catch (t: Throwable) {
+            render(navPage("history", L.t("history"), onRefresh = { syncQuiet(force = true) }) {
+                addView(card {
+                    addView(text("Could not read history", 15f, TEXT, bold = true))
+                    addView(spacer(6))
+                    addView(text(humanError(t), 12f, MUTED))
+                })
+            })
+            return
+        }
+        val ids = rows.map { it.txidHex }.toSet()
+        pendingTxs().forEach { if (ids.contains(it.optString("txid"))) clearPending(it.optString("txid")) }
+        val pending = pendingTxs().filter { !ids.contains(it.optString("txid")) }
+        val invoices = invoiceList()
+        val memoByTx = mutableMapOf<String, String>()
+        var invoicesChanged = false
+        invoices.forEach { inv ->
+            val paidTx = inv.optString("paid")
+            if (paidTx.isNotEmpty()) {
+                memoByTx[paidTx] = inv.optString("memo")
+                return@forEach
+            }
+            val amount = inv.optLong("amount", 0)
+            if (amount <= 0) return@forEach
+            val tip = inv.optLong("tip", 0)
+            val match = rows.firstOrNull { r ->
+                r.deltaZat > 0 && r.deltaZat >= amount && r.height > tip &&
+                    !memoByTx.containsKey(r.txidHex)
+            }
+            if (match != null) {
+                inv.put("paid", match.txidHex)
+                memoByTx[match.txidHex] = inv.optString("memo")
+                invoicesChanged = true
+            }
+        }
+        if (invoicesChanged) saveInvoices(invoices)
+        render(navPage("history", L.t("history"), onRefresh = { syncQuiet(force = true) }) {
+            if (invoices.isNotEmpty()) {
+                addView(sectionLabel(L.t("invoices")))
+                addView(spacer(8))
+                invoices.take(5).forEach { inv ->
+                    val paid = inv.optString("paid").isNotEmpty()
+                    val amount = inv.optLong("amount", 0)
+                    val memo = inv.optString("memo")
+                    val uri = inv.optString("uri")
+                    addView(card {
+                        addView(rowBetween(
+                            text(memo.ifEmpty { L.t("invoice") }, 14f, TEXT, bold = true),
+                            text(
+                                if (paid) L.t("confirmed").uppercase() else L.t("open").uppercase(),
+                                10f, if (paid) GREEN else WARN, bold = true,
+                            ),
+                        ))
+                        addView(spacer(4))
+                        addView(text(zec(amount), 13f, MUTED))
+                    }.apply {
+                        isClickable = true
+                        setOnClickListener { showInvoiceQr(uri, amount, memo, paid) }
+                    })
+                    addView(spacer(8))
+                }
+                addView(spacer(8))
+                addView(rule())
+                addView(spacer(8))
+            }
+            if (rows.isEmpty() && pending.isEmpty() && invoices.isEmpty()) {
+                addView(card {
+                    addView(text("No transactions yet", 15f, TEXT, bold = true))
+                    addView(spacer(6))
+                    addView(text("Your history appears here after the first confirmed transaction.", 12f, MUTED))
+                    addView(spacer(12))
+                    addView(primary("Receive") { showReceive() })
+                })
+            } else {
+                pending.forEach { o ->
+                    addView(historyRow(
+                        HistItem(
+                            txid = o.optString("txid"),
+                            amount = -o.optLong("amount", 0),
+                            height = -1,
+                            fee = null,
+                            pending = true,
+                            to = o.optString("to").ifEmpty { null },
+                            memo = o.optString("memo").ifEmpty { null },
+                        ),
+                    ))
+                    addView(spacer(8))
+                }
+                rows.forEach { r ->
+                    addView(historyRow(
+                        HistItem(
+                            txid = r.txidHex,
+                            amount = r.deltaZat,
+                            height = r.height,
+                            fee = r.feeZat?.toLong(),
+                            pending = false,
+                            to = null,
+                            memo = memoByTx[r.txidHex],
+                        ),
+                    ))
+                    addView(spacer(8))
+                }
+            }
+            addView(spacer(8))
+            addView(text("Swipe down to refresh · ${rows.size} confirmed, ${pending.size} pending", 10f, MUTED))
+        })
+    }
+
+    private fun historyRow(item: HistItem): View {
+        val incoming = item.amount >= 0
+        val title = when {
+            item.pending -> L.t("sending")
+            incoming -> L.t("received")
+            else -> L.t("sent")
+        }
+        val color = when {
+            item.pending -> WARN
+            incoming -> GREEN
+            else -> TEXT
+        }
+        val subtitle = if (item.pending) {
+            "${L.t("pending")} · ${shortTxid(item.txid)}"
+        } else {
+            "${L.t("block_height")} ${item.height} · ${shortTxid(item.txid)}"
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(ImageView(this).apply {
+            setImageResource(if (incoming) R.drawable.arrow_in_24 else R.drawable.arrow_out_24)
+            setColorFilter(color)
+            contentDescription = title
+        }, LinearLayout.LayoutParams(dp(22), dp(22)))
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        col.addView(text(title, 14f, TEXT, bold = true))
+        item.memo?.takeIf { it.isNotEmpty() }?.let { memo ->
+            col.addView(text(memo, 12f, TEXT))
+        }
+        col.addView(text(subtitle, 11f, MUTED))
+        row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(text((if (incoming) "+" else "") + zec(item.amount), 15f, color, bold = true))
+        return card { addView(row) }.apply {
+            isClickable = true
+            setOnClickListener { showTxDetail(item) }
+        }
+    }
+
+    private fun showTxDetail(item: HistItem) {
+        currentScreen = "tx_detail"
+        val incoming = item.amount >= 0
+        render(page(title = if (item.pending) "Pending transaction" else "Transaction", backTo = { showHistory() }) {
+            addView(card {
+                addView(text((if (incoming) "+" else "") + zec(item.amount), 30f, if (incoming) GREEN else TEXT, bold = true))
+                addView(spacer(6))
+                addView(text(
+                    if (item.pending) "Waiting for confirmation" else "Confirmed",
+                    12f,
+                    if (item.pending) WARN else GREEN,
+                ))
+            })
+            addView(spacer(12))
+            addView(card {
+                kv("Direction", if (incoming) "Received" else "Sent")
+                kv("Status", if (item.pending) "Pending" else "Confirmed")
+                if (!item.pending) kv("Block", item.height.toString())
+                item.fee?.let { kv("Fee", zec(it)) }
+                item.to?.let { kv("Recipient", shortTxid(it)) }
+                addView(spacer(10))
+                addView(text("TXID", 10f, MUTED, bold = true))
+                addView(spacer(4))
+                addView(text(item.txid, 11f, TEXT, mono = true))
+                addView(spacer(12))
+                addView(secondary("Copy txid", R.drawable.copy_24) { copy(item.txid) })
+            })
+            if (item.pending) {
+                addView(spacer(12))
+                addView(text("Broadcast accepted by lightwalletd. It will move to confirmed after mining; pull to refresh.", 11f, MUTED))
+            }
+        })
+    }
+
+    private fun showParticipants() {
+        currentScreen = "participants"
+        val acc = store.account ?: return
+        val local = store.localShareIds()
+        render(page(title = L.t("participants")) {
+            deviceShareWarning()?.let { warning ->
+                addView(card { addView(text(warning, 11f, WARN)) })
+                addView(spacer(10))
+            }
+            addView(card {
+                addView(text("${L.t("threshold")} ${acc.threshold} ${L.t("of")} ${acc.participants.size}", 16f, TEXT, bold = true))
+                addView(spacer(8))
+                acc.participants.forEach { id ->
+                    val isLocal = local.contains(id)
+                    addView(rowBetween(
+                        text("Participant $id · ${roleFor(id)}", 14f, TEXT),
+                        text(if (isLocal) "on this device" else "remote", 11f, if (isLocal) ACCENT else MUTED),
+                    ))
+                    addView(spacer(4))
+                }
+                addView(spacer(6))
+                addView(text("Group key: ${acc.fvkHex.take(24)}…", 10f, MUTED, mono = true))
+                addView(spacer(8))
+                addView(text(
+                    DeviceIdentity.labelOrUnavailable(store.stateDir),
+                    10f, MUTED, mono = true,
+                ))
+            })
+            addView(spacer(12))
+            addView(secondary("Secure this vault with device identities") { showRoster() })
+            addView(spacer(10))
+            addView(secondary("Roles & audit log") { showRoles() })
+            addView(spacer(10))
+            addView(secondary("Add / import participant share") {
+                openBackup.launch(arrayOf("application/json", "text/plain", "*/*"))
+            })
+            addView(spacer(10))
+            local.forEach { id ->
+                addView(secondary("Export backup for participant $id") { exportShare(id) })
+                addView(spacer(8))
+            }
+            addView(spacer(10))
+            addView(text("Exported backups are JSON files whose share field is encrypted with Argon2id + XChaCha20-Poly1305. Treat them as cash. Each export requires the device lock.", 11f, MUTED))
+            addView(spacer(10))
+            addView(text(Roles.DISCLAIMER, 10f, MUTED))
+        })
+    }
+
+    // ---------- roles & local audit ----------
+
+    private fun showRoles() {
+        currentScreen = "roles"
+        val acc = store.account ?: return showWelcome()
+        val participants = acc.participants
+        val stored = acc.participantRoles
+        val local = store.localShareIds()
+        val events = store.auditRecords()
+        val valid = store.auditValid()
+
+        render(page(title = "Roles & policy", backTo = { showParticipants() }) {
+            addView(card {
+                addView(text("APPLICATION POLICY, NOT CRYPTO", 10f, WARN, bold = true))
+                addView(spacer(6))
+                addView(text(Roles.DISCLAIMER, 11f, MUTED))
+            })
+            addView(spacer(10))
+            Roles.policyWarning(participants, stored, acc.threshold)?.let { warning ->
+                addView(card { addView(text(warning, 12f, WARN)) })
+                addView(spacer(10))
+            }
+            addView(sectionLabel("Participants"))
+            addView(spacer(6))
+            participants.forEach { id ->
+                val role = Roles.roleOf(participants, stored, id)
+                addView(card {
+                    addView(rowBetween(
+                        text("Participant $id", 14f, TEXT, bold = true),
+                        text(roleLabel(role).uppercase(), 10f, if (role.canSign) ACCENT else WARN, bold = true),
+                    ))
+                    addView(spacer(4))
+                    addView(text(
+                        when {
+                            !role.canSign -> "View-only in this app: no signing path, no signer screen."
+                            local.contains(id) -> "Signing share on this device."
+                            else -> "Remote participant."
+                        },
+                        11f, MUTED,
+                    ))
+                    addView(spacer(8))
+                    addView(secondary("Change role for participant $id") { pickRole(id) })
+                })
+                addView(spacer(8))
+            }
+            addView(spacer(8))
+            addView(sectionLabel("Local audit log"))
+            addView(spacer(6))
+            addView(card {
+                addView(text(
+                    if (valid) "Hash chain verified · ${events.size} event(s)"
+                    else "AUDIT CHAIN INVALID · the local log may have been altered",
+                    11f, if (valid) GREEN else DANGER, bold = true,
+                ))
+                addView(spacer(6))
+                if (events.isEmpty()) {
+                    addView(text("No role or composition changes recorded yet.", 11f, MUTED))
+                } else {
+                    events.takeLast(8).reversed().forEach { event ->
+                        addView(text(
+                            "${fmt.format(Date(event.timestampMillis))} · ${event.actor}\n" +
+                                "${event.action}: ${event.before} → ${event.after}",
+                            10f, TEXT, mono = true,
+                        ))
+                        addView(spacer(6))
+                    }
+                }
+                addView(spacer(4))
+                addView(text(
+                    "Stored only on this device, chained with SHA-256. It is not anchored " +
+                        "on-chain and is deleted with the vault.",
+                    10f, MUTED,
+                ))
+            })
+        })
+    }
+
+    private fun pickRole(participantId: String) {
+        val acc = store.account ?: return
+        val roles = ParticipantRole.values().toList()
+        val current = Roles.roleOf(acc.participants, acc.participantRoles, participantId)
+        AlertDialog.Builder(this)
+            .setTitle("Role for participant $participantId")
+            .setItems(roles.map { roleLabel(it) }.toTypedArray()) { _, which ->
+                applyRoleChange(participantId, roles[which])
+            }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Current: ${roleLabel(current)}", null)
+            .show()
+    }
+
+    private fun applyRoleChange(participantId: String, role: ParticipantRole) {
+        val acc = store.account ?: return
+        val participants = acc.participants
+        val before = Roles.roleIdOf(participants, acc.participantRoles, participantId)
+        if (before == role.id) return
+        requireUserAuth("Change participant role") {
+            val current = store.account ?: return@requireUserAuth
+            if (!current.participants.contains(participantId)) return@requireUserAuth
+            val updated = Roles.withChange(
+                current.participants,
+                current.participantRoles,
+                participantId,
+                role,
+            )
+            store.saveAccount(current.copy(participantRoles = updated))
+            store.appendAudit(
+                localActor(),
+                "role_change",
+                "$participantId:$before",
+                "$participantId:${role.id}",
+            )
+            toast("Role updated: participant $participantId → ${roleLabel(role)}")
+            showRoles()
+        }
+    }
+
+    private fun localActor(): String =
+        store.localShareIds().firstOrNull()?.let { "participant:$it" } ?: "device"
+
+    // ---------- device identity & vault roster ----------
+
+    private fun showRoster() {
+        currentScreen = "roster"
+        val acc = store.account ?: return showWelcome()
+        val relay = input("Relay host:port").apply { setText(relayDefault()) }
+        val pass = input("Room passphrase", password = true)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val status = text("Load the roster, or adopt this device if the vault predates rosters.", 11f, MUTED)
+        val check = CheckBox(this).apply {
+            text = "I compared these fingerprints with the other participants out of band"
+            setTextColor(TEXT)
+            textSize = 12f
+            visibility = View.GONE
+        }
+        var currentSummary: RosterSummary? = null
+        var confirmButton: View? = null
+
+        fun updateConfirmUi() {
+            val button = confirmButton as? MaterialButton ?: return
+            val confirmed = currentSummary?.let {
+                RosterAdoptions.state.isConfirmed(it.rosterHashHex)
+            } == true
+            button.text = if (confirmed) "Roster confirmed on this device" else "Confirm roster fingerprints"
+            button.isEnabled = !confirmed
+        }
+
+        val confirmView = secondary("Confirm roster fingerprints") {
+            val summary = currentSummary
+            if (summary == null) {
+                toast("Load or adopt the roster first")
+                return@secondary
+            }
+            if (!check.isChecked) {
+                toast("Tick the out-of-band comparison first")
+                return@secondary
+            }
+            if (RosterAdoptions.state.confirm(summary.rosterHashHex)) {
+                store.appendAudit(
+                    localActor(),
+                    "roster_confirm",
+                    "-",
+                    summary.rosterHashHex.take(16),
+                )
+                status.text = "Roster confirmed · ${ReviewPolicy.shortHex(summary.rosterHashHex)}"
+                status.setTextColor(GREEN)
+                updateConfirmUi()
+            } else {
+                toast("Confirmation state expired; reload the roster")
+            }
+        }.apply { visibility = View.GONE }
+        confirmButton = confirmView
+
+        fun renderSummary(summary: RosterSummary?) {
+            currentSummary = summary
+            body.removeAllViews()
+            if (summary == null) {
+                body.addView(text(
+                    "No roster is stored for this room passphrase. If the vault was " +
+                        "created before rosters existed, adopt this device below; every " +
+                        "other online device runs the same action.",
+                    11f, MUTED,
+                ))
+                check.visibility = View.GONE
+                confirmView.visibility = View.GONE
+                return
+            }
+            body.addView(card {
+                kv("Roster", ReviewPolicy.shortHex(summary.rosterHashHex))
+                kv("Threshold", "${summary.threshold} of ${summary.maxSigners}")
+                kv("Adopted", if (summary.adopted.isEmpty()) "—" else summary.adopted.joinToString(", "))
+                kv("Missing", if (summary.missing.isEmpty()) "none" else summary.missing.joinToString(", "))
+            })
+            summary.slots.forEach { slot ->
+                body.addView(spacer(8))
+                body.addView(card {
+                    addView(rowBetween(
+                        text("Slot ${slot.slot}", 13f, TEXT, bold = true),
+                        text(slot.shortFingerprint(), 11f, ACCENT, mono = true),
+                    ))
+                    if (slot.identityPubHex.isNotBlank()) {
+                        addView(text(
+                            "Identity ${ReviewPolicy.shortHex(slot.identityPubHex)}",
+                            10f, MUTED, mono = true,
+                        ))
+                    }
+                    addView(text(
+                        "Share ${ReviewPolicy.shortHex(slot.verifyingShareHex)}",
+                        10f, MUTED, mono = true,
+                    ))
+                })
+            }
+            summary.missingMessage()?.let { message ->
+                body.addView(spacer(8))
+                body.addView(text(message, 11f, WARN))
+            }
+            check.isChecked = false
+            check.visibility = View.VISIBLE
+            confirmView.visibility = View.VISIBLE
+            updateConfirmUi()
+        }
+
+        fun loadRoster() {
+            val ph = pass.text.toString()
+            if (ph.length < 8) {
+                toast("Enter the room passphrase (8+ characters)")
+                return
+            }
+            if (!SecurityBridge.rosterAvailable()) {
+                status.text = "Roster APIs are unavailable in this build (regenerated bindings missing)."
+                status.setTextColor(DANGER)
+                return
+            }
+            busy("Reading the roster…") {
+                try {
+                    val json = SecurityBridge.rosterState(store.stateDir, ph)
+                    val summary = RosterSummary.parse(json)
+                    main.post {
+                        hideBusy()
+                        if (summary != null) RosterAdoptions.state.begin(summary.rosterHashHex)
+                        renderSummary(summary)
+                        status.text = if (summary == null) {
+                            "No roster yet for this passphrase."
+                        } else {
+                            "Roster loaded. Compare the fingerprints out of band."
+                        }
+                        status.setTextColor(if (summary == null) WARN else TEXT)
+                    }
+                } catch (t: Throwable) {
+                    main.post {
+                        hideBusy()
+                        status.text = "Cannot read the roster: ${errText(t)}"
+                        status.setTextColor(DANGER)
+                    }
+                }
+            }
+        }
+
+        fun adoptThisDevice() {
+            val ph = pass.text.toString()
+            if (ph.length < 8) {
+                toast("Enter the room passphrase (8+ characters)")
+                return
+            }
+            if (!SecurityBridge.rosterAvailable()) {
+                status.text = "Roster APIs are unavailable in this build (regenerated bindings missing)."
+                status.setTextColor(DANGER)
+                return
+            }
+            val local = Roles.signerIds(
+                acc.participants,
+                acc.participantRoles,
+                store.localShareIds(),
+            ).firstOrNull()
+            if (local == null) {
+                toast("No signing share on this device to adopt")
+                return
+            }
+            val r = relay.text.toString().trim()
+            authorizeSecrets("Adopt this device into the vault roster") {
+                busy("Adopting this device…") {
+                    try {
+                        val identity = DeviceIdentity.ensure(store.stateDir)
+                        val share = store.shareFor(local)
+                        val json = SecurityBridge.rosterAdopt(
+                            participant = local.toInt(),
+                            roomPassphrase = ph,
+                            relayUrl = r,
+                            share = share,
+                            identityHandle = identity.handle,
+                            stateDir = store.stateDir,
+                            timeoutSecs = 120L,
+                        )
+                        val summary = RosterSummary.parse(json)
+                            ?: error("rosterAdopt returned an unreadable roster")
+                        store.lockSecrets()
+                        main.post {
+                            hideBusy()
+                            RosterAdoptions.state.begin(summary.rosterHashHex)
+                            renderSummary(summary)
+                            status.text = if (summary.missing.isEmpty()) {
+                                "Adopted slot $local. Confirm the fingerprints."
+                            } else {
+                                "Adopted slot $local. Some devices are still missing."
+                            }
+                            status.setTextColor(if (summary.missing.isEmpty()) TEXT else WARN)
+                            store.appendAudit(
+                                localActor(),
+                                "roster_adopt",
+                                "-",
+                                "slot=$local;roster=${summary.rosterHashHex.take(16)};" +
+                                    "missing=${summary.missing.joinToString(",")}",
+                            )
+                        }
+                    } catch (t: Throwable) {
+                        store.lockSecrets()
+                        main.post {
+                            hideBusy()
+                            val reason = errText(t)
+                            val conflict = reason.contains("conflict", ignoreCase = true) ||
+                                reason.contains("identity", ignoreCase = true)
+                            status.text = if (conflict) {
+                                "Identity conflict: nothing was rebound. $reason"
+                            } else {
+                                "Adoption failed: $reason"
+                            }
+                            status.setTextColor(DANGER)
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle(if (conflict) "Identity conflict" else "Adoption failed")
+                                .setMessage(
+                                    if (conflict) {
+                                        "This slot is already bound to a different device identity. " +
+                                            "Nothing was rebound. Use the original device for that slot.\n\n$reason"
+                                    } else {
+                                        "$reason\n\nNothing was changed."
+                                    },
+                                )
+                                .setPositiveButton("OK", null)
+                                .show()
+                        }
+                    }
+                }
+            }
+        }
+
+        render(page(title = "Device identities & roster", backTo = {
+            RosterAdoptions.state.cancelPending()
+            showParticipants()
+        }) {
+            addView(card {
+                addView(text("DEVICE IDENTITY", 10f, MUTED, bold = true))
+                addView(spacer(4))
+                addView(text(
+                    DeviceIdentity.labelOrUnavailable(store.stateDir),
+                    11f, TEXT, mono = true,
+                ))
+                addView(spacer(6))
+                addView(text(
+                    "This fingerprint is public. Roster-bound requests and approvals name " +
+                        "it; compare it with the other participants out of band.",
+                    10f, MUTED,
+                ))
+            })
+            addView(spacer(10))
+            addView(relay)
+            addView(spacer(8))
+            addView(pass)
+            addView(spacer(12))
+            addView(secondary("Load roster") { loadRoster() })
+            addView(spacer(8))
+            addView(primary("Secure this vault with device identities") { adoptThisDevice() })
+            addView(spacer(14))
+            addView(sectionLabel("Roster"))
+            addView(spacer(6))
+            addView(body)
+            addView(spacer(10))
+            addView(check)
+            addView(spacer(6))
+            addView(confirmView)
+            addView(spacer(10))
+            addView(status)
+            addView(spacer(12))
+            addView(text(
+                "Adoption is one-way: a slot already bound to another identity is never " +
+                    "rebound. Missing devices must run the same action before they can sign.",
+                10f, MUTED,
+            ))
+        })
+    }
+
+    private fun passStrength(p: String): Pair<String, Int> {
+        var score = 0
+        if (p.length >= 8) score++
+        if (p.length >= 12) score++
+        if (p.any { it.isDigit() } && p.any { it.isLetter() }) score++
+        if (p.any { !it.isLetterOrDigit() }) score++
+        return when {
+            score <= 1 -> "Weak" to DANGER
+            score == 2 -> "Fair" to WARN
+            score == 3 -> "Good" to ACCENT
+            else -> "Strong" to GREEN
+        }
+    }
+
+    private fun exportShare(participantId: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val p1 = input("Passphrase (min 8 characters)", password = true)
+        val p2 = input("Repeat passphrase", password = true)
+        val meter = text("", 11f, MUTED)
+        p1.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                if (s.isNullOrEmpty()) {
+                    meter.text = ""
+                } else {
+                    val (label, color) = passStrength(s.toString())
+                    meter.text = "Strength: $label"
+                    meter.setTextColor(color)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        box.addView(p1)
+        box.addView(spacer(8))
+        box.addView(p2)
+        box.addView(spacer(6))
+        box.addView(meter)
+
+        AlertDialog.Builder(this)
+            .setTitle("Export participant $participantId")
+            .setMessage(
+                "The backup contains this participant's secret share. Treat it like cash; " +
+                    "the passphrase cannot be recovered. The device lock is required to export.",
+            )
+            .setView(box)
+            .setPositiveButton("Export") { _, _ ->
+                val p = p1.text.toString()
+                when {
+                    p.length < 8 -> { toast("Passphrase must be at least 8 characters"); return@setPositiveButton }
+                    p != p2.text.toString() -> { toast("Passphrases do not match"); return@setPositiveButton }
+                }
+                authorizeSecrets("Export participant $participantId") {
+                    busy("Encrypting and verifying the backup…") {
+                        try {
+                            val text = store.exportPackage(participantId, p)
+                            // Verify the backup round-trips before handing it to the user.
+                            val blob = Base64.decode(
+                                org.json.JSONObject(text).getString("share"),
+                                Base64.NO_WRAP,
+                            )
+                            val restored = shareImport(blob, p)
+                            val acc = store.account
+                            val localKey = acc?.fvkHex?.take(64)
+                            if (localKey == null || restored.groupKeyHex() != localKey) {
+                                error("Backup verification failed: restored share does not match this vault.")
+                            }
+                            store.appendAudit(localActor(), "share_export", "-", "participant=$participantId")
+                            store.lockSecrets()
+                            main.post {
+                                hideBusy()
+                                pendingExportText = text
+                                saveBackup.launch("zkf-participant-$participantId-backup.json")
+                            }
+                        } catch (t: Throwable) {
+                            store.lockSecrets()
+                            main.post { hideBusy(); showError("Export failed", t) }
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSigning() {
+        currentScreen = "signing"
+        val log = prefs().getString("signing_log", "[]") ?: "[]"
+        val acc = store.account
+        val participants = acc?.participants ?: emptyList()
+        val roles = acc?.participantRoles ?: emptyMap()
+        val local = store.localShareIds()
+        val localSigners = Roles.signerIds(participants, roles, local)
+        val localAuditors = Roles.auditorIds(participants, roles, local)
+        render(page(title = L.t("signing")) {
+            addView(card {
+                addView(text("Vault signers", 15f, TEXT, bold = true))
+                addView(spacer(6))
+                addView(text(
+                    "${localSigners.size} signing share(s) on device · threshold ${acc?.threshold ?: 2} " +
+                        "of ${participants.size}",
+                    13f,
+                    if (localSigners.size >= (acc?.threshold ?: 2)) GREEN else WARN,
+                ))
+                addView(spacer(6))
+                addView(text(
+                    "Every signature is reviewed on the signing device before a share is used. " +
+                        "The remaining participants may be offline.",
+                    12f, MUTED,
+                ))
+                if (localAuditors.isNotEmpty()) {
+                    addView(spacer(6))
+                    addView(text(
+                        "Auditor ${localAuditors.joinToString(", ")} is view-only in this app and has no signing path.",
+                        11f, WARN,
+                    ))
+                }
+            })
+            if (!acc?.room.isNullOrEmpty()) {
+                addView(spacer(12))
+                addView(card {
+                    addView(text("ROOM ID", 10f, MUTED, bold = true))
+                    addView(spacer(4))
+                    addView(text(acc!!.room, 11f, TEXT, mono = true))
+                    addView(spacer(10))
+                    addView(secondary("Copy room id", R.drawable.copy_24) { copy(acc.room) })
+                })
+            }
+            addView(spacer(12))
+            addView(primary("Open distributed signing") { showDistributedSigning() })
+            addView(spacer(8))
+            addView(text("Signer: start waiting first. Initiator: start after the signer is ready.", 11f, MUTED))
+            addView(spacer(10))
+            addView(secondary("Roles & policy") { showRoles() })
+            addView(spacer(6))
+            addView(text(Roles.DISCLAIMER, 10f, MUTED))
+            addView(spacer(16))
+            addView(text("Recent sessions", 12f, MUTED, bold = true))
+            addView(spacer(6))
+            addView(text(log, 10f, TEXT, mono = true))
+        })
+    }
+
+    private fun showSettings() {
+        val server = input("lightwalletd URL").apply {
+            setText(store.account?.server ?: DEFAULT_SERVER)
+        }
+        render(navPage("settings", L.t("settings")) {
+            addView(text("NETWORK", 10f, MUTED, bold = true))
+            addView(spacer(6))
+            addView(server)
+            addView(spacer(8))
+            addView(secondary("Test server") {
+                busy("Querying lightwalletd…") {
+                    try {
+                        val info = walletServerInfo(server.text.toString().trim())
+                        main.post {
+                            hideBusy()
+                            val newServer = server.text.toString().trim()
+                            requireUserAuth("Change the network server") {
+                                val before = store.account?.server ?: ""
+                                store.account?.let { a -> store.saveAccount(a.copy(server = newServer)) }
+                                store.appendAudit(localActor(), "server_change", before, newServer)
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("lightwalletd")
+                                    .setMessage("chain: ${info.chainName}\nversion: ${info.version}\nheight: ${info.blockHeight}\nserver: $newServer")
+                                    .setPositiveButton("OK", null).show()
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        main.post { hideBusy(); showError("Server unreachable", t) }
+                    }
+                }
+            })
+            addView(spacer(18))
+            addView(text(L.t("language").uppercase(), 10f, MUTED, bold = true))
+            addView(spacer(6))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                listOf("en" to "EN", "kk" to "\u049A\u0410\u0417", "ru" to "\u0420\u0423\u0421")
+                    .forEachIndexed { i, (code, label) ->
+                        if (i > 0) {
+                            addView(View(this@MainActivity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(8), 1)
+                            })
+                        }
+                        val languageButton = secondary(label) {
+                            L.save(this@MainActivity, code)
+                            showSettings()
+                        }
+                        if (L.lang == code) {
+                            (languageButton as MaterialButton).apply {
+                                strokeColor = android.content.res.ColorStateList.valueOf(ACCENT)
+                                setTextColor(ACCENT)
+                                isSelected = true
+                            }
+                        }
+                        addView(languageButton, LinearLayout.LayoutParams(0, dp(46), 1f))
+                    }
+            })
+            addView(spacer(14))
+            addView(text(L.t("currency").uppercase(), 10f, MUTED, bold = true))
+            addView(spacer(6))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                listOf("" to "ZEC", "kzt" to "\u20B8 KZT", "usd" to "$ USD")
+                    .forEachIndexed { i, (code, label) ->
+                        if (i > 0) {
+                            addView(View(this@MainActivity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(8), 1)
+                            })
+                        }
+                        val button = secondary(label) {
+                            fiatCurrency = code
+                            prefs().edit().putString("fiat_currency", code).apply()
+                            if (code.isNotEmpty()) refreshRate()
+                            showSettings()
+                        }
+                        if (fiatCurrency == code) {
+                            (button as MaterialButton).apply {
+                                strokeColor = android.content.res.ColorStateList.valueOf(ACCENT)
+                                setTextColor(ACCENT)
+                            }
+                        }
+                        addView(button, LinearLayout.LayoutParams(0, dp(46), 1f))
+                    }
+            })
+            addView(spacer(6))
+            addView(text("Rate from a public API; it reveals your IP. Cached for 10 min.", 10f, MUTED))
+            addView(spacer(18))
+            addView(text(L.t("about").uppercase(), 10f, MUTED, bold = true))
+            addView(spacer(6))
+            addView(secondary("How the 2-of-3 vault works") { showHowItWorks() })
+            addView(spacer(8))
+            addView(secondary("Roles & audit log") { showRoles() })
+            addView(spacer(8))
+            addView(secondary("Diagnostics (developer)") {
+                startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java))
+            })
+            addView(spacer(10))
+            addView(text("Group key ak: ${store.account?.fvkHex?.take(32) ?: "—"}…", 10f, MUTED, mono = true))
+            addView(spacer(4))
+            addView(text(DeviceIdentity.labelOrUnavailable(store.stateDir), 10f, MUTED, mono = true))
+            addView(spacer(4))
+            addView(text("Share protection: ${sealModeLabel()}", 10f, MUTED))
+            addView(spacer(4))
+            addView(text(sealHonestyLine(), 10f, MUTED))
+            addView(spacer(10))
+            addView(secondary("Device identities & roster") { showRoster() })
+            addView(spacer(18))
+            addView(text("DANGER ZONE", 10f, DANGER, bold = true))
+            addView(spacer(6))
+            addView(dangerOutline("Delete wallet from this device") { confirmDelete() })
+            addView(spacer(18))
+            addView(text("Testnet prototype. Never use it with real funds.", 11f, MUTED))
+        })
+    }
+
+    private fun showHowItWorks() {
+        AlertDialog.Builder(this)
+            .setTitle("Frost Wallet · shared treasury")
+            .setMessage(
+                "The spending key exists only as three shares.\n\n" +
+                    "Any two shares can authorize a transaction; the third device can be offline. " +
+                    "No single device, server or relay ever holds the full key. But a device that " +
+                    "holds two or more shares can move the funds alone: the app warns whenever " +
+                    "this device reaches the threshold. Keep one share per device for a real vault.\n\n" +
+                    "Review-first signing: the signing device receives the PCZT, inspects it " +
+                    "locally (recipient, amount, fee, outputs) and refuses unknown outputs. " +
+                    "Nothing is signed before you approve it, and each approval is single-use.\n\n" +
+                    "At rest each share is encrypted with Argon2id + XChaCha20 and sealed by the " +
+                    "Android Keystore. Using a share, exporting/importing one, deleting the vault " +
+                    "and changing security settings all require your device lock.\n\n" +
+                    "Roles (director, accountant, backup, auditor) are application policy. " +
+                    "Any M shares can still sign; auditors only lose the signing path in this app. " +
+                    "Cryptographic enforcement needs a policy key / nested threshold (not implemented).\n\n" +
+                    "This build is testnet-only.",
+            )
+            .setPositiveButton("Got it", null)
+            .show()
+    }
+
+    private fun confirmDelete() {
+        AlertDialog.Builder(this)
+            .setTitle("Delete wallet?")
+            .setMessage("This device's share, wallet database and account will be destroyed.\n\nWithout an exported participant backup this vault cannot be restored from this device. Funds stay on-chain but become unreachable if fewer than two shares remain.\n\nThis cannot be undone. The device lock is required.")
+            .setPositiveButton("Delete forever") { _, _ ->
+                requireUserAuth("Delete the vault from this device") {
+                    store.forgetAll()
+                    status = null
+                    syncError = null
+                    toast("Wallet deleted")
+                    showWelcome()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun relayDefault(): String =
+        getSharedPreferences("zkf_wallet", MODE_PRIVATE).getString("relay", "10.0.2.2:9735")
+            ?: "10.0.2.2:9735"
+
+    private fun participantSpinner(max: Int = 3): Spinner = Spinner(this).apply {
+        val labels = (1..max).map { "Participant %02d".format(it) }
+        adapter = ArrayAdapter(
+            this@MainActivity,
+            android.R.layout.simple_spinner_dropdown_item,
+            labels,
+        )
+        val account = store.account
+        val ids = store.localShareIds()
+        // Prefer a local share that is allowed to sign (never default to an auditor).
+        val local = ids.firstOrNull { id ->
+            account == null || Roles.canSign(account.participants, account.participantRoles, id)
+        } ?: ids.firstOrNull()
+        if (local != null) {
+            setSelection(((local.toIntOrNull() ?: 1) - 1).coerceIn(0, max - 1))
+        }
+    }
+
+    private fun presetChip(label: String, selected: Boolean, onClick: () -> Unit): View =
+        TextView(this).apply {
+            text = label
+            textSize = 11f
+            gravity = Gravity.CENTER
+            typeface = manrope(selected)
+            setTextColor(if (selected) ACCENT else MUTED)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                if (selected) {
+                    setColor(Color.parseColor("#292929"))
+                    setStroke(dp(1), ACCENT)
+                } else {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(1), BORDER)
+                }
+            }
+            setOnClickListener { onClick() }
+        }
+
+    private fun showDistributed(initialN: Int = 3, initialT: Int = 2) {
+        currentScreen = "distributed"
+        val presets = listOf(3 to 2, 4 to 3, 5 to 3, 5 to 4)
+        val relay = input("Relay host:port").apply { setText(relayDefault()) }
+        val pass = input("Room passphrase (same on all devices)", password = true)
+        val who = participantSpinner(initialN)
+        render(page(title = "Distributed ${initialT}-of-${initialN}") {
+            addView(text("Each participant generates its own secret share on its own device. Round-2 shares are encrypted per recipient (X25519 + HKDF + XChaCha20-Poly1305); the relay only sees ciphertext.", 12f, MUTED))
+            addView(spacer(14))
+            addView(text("VAULT SHAPE", 10f, MUTED, bold = true))
+            addView(spacer(6))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                presets.forEachIndexed { i, (n, t) ->
+                    if (i > 0) {
+                        addView(View(this@MainActivity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(6), 1)
+                        })
+                    }
+                    val selected = n == initialN && t == initialT
+                    addView(
+                        presetChip("$t-of-$n", selected) { showDistributed(n, t) },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                }
+            })
+            addView(spacer(12))
+            addView(relay)
+            addView(spacer(8))
+            addView(pass)
+            addView(spacer(8))
+            addView(who)
+            addView(spacer(8))
+            addView(text("Start all $initialN devices within the timeout. Any $initialT can sign afterwards; the rest may stay offline.", 11f, MUTED))
+            addView(spacer(14))
+            addView(primary("Run roster-bound DKG") {
+                val p = who.selectedItemPosition + 1
+                val r = relay.text.toString().trim()
+                val ph = pass.text.toString()
+                if (ph.length < 8) { toast("Passphrase must be at least 8 characters"); return@primary }
+                if (!SecurityBridge.bootstrapAvailable()) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Roster-bound DKG unavailable")
+                        .setMessage(
+                            "This build does not expose dkgRunAuthenticatedBootstrap " +
+                                "(regenerated UniFFI bindings missing). Rebuild with the new " +
+                                "Rust core. No legacy ceremony was run and nothing was signed.",
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                    return@primary
+                }
+                getSharedPreferences("zkf_wallet", MODE_PRIVATE).edit().putString("relay", r).apply()
+                val run = {
+                    status = null
+                    syncError = null
+                    busy("Roster-bound DKG: waiting for all $initialN participants…") {
+                        try {
+                            val identity = DeviceIdentity.ensure(store.stateDir)
+                            val share = SecurityBridge.dkgRunAuthenticatedBootstrap(
+                                participant = p,
+                                roomPassphrase = ph,
+                                relayUrl = r,
+                                maxSigners = initialN,
+                                threshold = initialT,
+                                identityHandle = identity.handle,
+                                stateDir = store.stateDir,
+                                timeoutSecs = 180L,
+                            )
+                            val room = distributedRoomId(ph)
+                            val view = distributedVaultView(share, room)
+                            val ua = fvkToUnifiedAddress(view.fvkHex)
+                            var birthday = 0
+                            var imported = false
+                            try {
+                                walletCreateDb(store.dbPath)
+                                val va = walletImportVault(store.dbPath, view.fvkHex, "Distributed Vault", DEFAULT_SERVER)
+                                birthday = va.birthdayHeight.toInt()
+                                imported = true
+                            } catch (_: Throwable) { }
+                            val roster = try {
+                                RosterSummary.parse(SecurityBridge.rosterState(store.stateDir, ph))
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            val material = NewVaultMaterial(
+                                shares = listOf(share),
+                                participants = (1..initialN).map { "%02d".format(it) },
+                                threshold = initialT,
+                                fvkHex = view.fvkHex,
+                                unifiedAddress = ua,
+                                orchardAddressHex = view.orchardAddressHex,
+                                birthday = birthday,
+                                imported = imported,
+                                distributed = true,
+                                room = room,
+                                primaryId = "%02d".format(p),
+                            )
+                            // The share is sealed only after a successful device auth.
+                            main.post {
+                                hideBusy()
+                                val rosterHash = roster?.rosterHashHex
+                                if (!rosterHash.isNullOrBlank()) {
+                                    // Every participant was present in the bootstrap
+                                    // ceremony; bind the confirmation to this hash.
+                                    RosterAdoptions.state.begin(rosterHash)
+                                    RosterAdoptions.state.confirm(rosterHash)
+                                    toast("Roster ${ReviewPolicy.shortHex(rosterHash)}")
+                                }
+                                commitNewVault(material)
+                            }
+                        } catch (t: Throwable) {
+                            main.post {
+                                hideBusy()
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Roster-bound DKG failed")
+                                    .setMessage(errText(t))
+                                    .setPositiveButton("OK", null)
+                                    .show()
+                            }
+                        }
+                    }
+                }
+                if (store.hasWallet()) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Replace existing vault?")
+                        .setMessage("This removes the local shares, database and account on this device. Export a backup of the old vault first if you plan to move funds.")
+                        .setPositiveButton("Replace") { _, _ ->
+                            requireUserAuth("Replace the existing vault") {
+                                store.forgetAll()
+                                run()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null).show()
+                } else run()
+            })
+            addView(spacer(10))
+            addView(secondary("Signing (review-first)") { showDistributedSigning() })
+            addView(spacer(20))
+            addView(card {
+                addView(text("DEVELOPER · LEGACY DKG (NO ROSTER)", 10f, DANGER, bold = true))
+                addView(spacer(4))
+                addView(text(
+                    "Runs the old ceremony: no device identity, no roster. Review-first " +
+                        "signing refuses such a vault; use only for local diagnostics.",
+                    10f, DANGER,
+                ))
+                addView(spacer(8))
+                addView(dangerOutline("Run legacy DKG (no roster)") {
+                    val p = who.selectedItemPosition + 1
+                    val r = relay.text.toString().trim()
+                    val ph = pass.text.toString()
+                    if (ph.length < 8) { toast("Passphrase must be at least 8 characters"); return@dangerOutline }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Legacy DKG (no roster)")
+                        .setMessage(
+                            "This creates a vault without identity bindings. It cannot be " +
+                                "used with the review-first signer and it replaces the current vault.",
+                        )
+                        .setPositiveButton("Run legacy DKG") { _, _ ->
+                            getSharedPreferences("zkf_wallet", MODE_PRIVATE).edit().putString("relay", r).apply()
+                            runLegacyDkg(p, r, ph, initialN, initialT)
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                })
+            })
+        })
+    }
+
+    /**
+     * Developer/diagnostics only: the pre-roster DKG. Vaults created here have no
+     * identity bindings and are refused by the review-first signer.
+     */
+    private fun runLegacyDkg(participant: Int, relay: String, pass: String, n: Int, t: Int) {
+        status = null
+        syncError = null
+        val run: () -> Unit = {
+            busy("Legacy DKG: waiting for all $n participants…") {
+                try {
+                    val share = dkgRun(
+                        participant.toUShort(), pass, relay, 180u,
+                        n.toUShort(), t.toUShort(),
+                    )
+                    val room = distributedRoomId(pass)
+                    val view = distributedVaultView(share, room)
+                    val ua = fvkToUnifiedAddress(view.fvkHex)
+                    var birthday = 0
+                    var imported = false
+                    try {
+                        walletCreateDb(store.dbPath)
+                        val va = walletImportVault(store.dbPath, view.fvkHex, "Legacy Vault", DEFAULT_SERVER)
+                        birthday = va.birthdayHeight.toInt()
+                        imported = true
+                    } catch (_: Throwable) { }
+                    val material = NewVaultMaterial(
+                        shares = listOf(share),
+                        participants = (1..n).map { "%02d".format(it) },
+                        threshold = t,
+                        fvkHex = view.fvkHex,
+                        unifiedAddress = ua,
+                        orchardAddressHex = view.orchardAddressHex,
+                        birthday = birthday,
+                        imported = imported,
+                        distributed = true,
+                        room = room,
+                        primaryId = "%02d".format(participant),
+                    )
+                    main.post { hideBusy(); commitNewVault(material) }
+                } catch (e: Throwable) {
+                    main.post {
+                        hideBusy()
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Legacy DKG failed")
+                            .setMessage(errText(e))
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            }
+        }
+        if (store.hasWallet()) {
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Replace existing vault?")
+                .setMessage("This removes the local shares, database and account on this device.")
+                .setPositiveButton("Replace") { _, _ ->
+                    requireUserAuth("Replace the existing vault") {
+                        store.forgetAll()
+                        run()
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } else {
+            run()
+        }
+    }
+
+    private fun showDistributedSigning() {
+        currentScreen = "distributed_signing"
+        val acc = store.account
+        val participantCount = acc?.participants?.size ?: 3
+        val participants = acc?.participants ?: emptyList()
+        val roles = acc?.participantRoles ?: emptyMap()
+        val local = store.localShareIds()
+        val localSigners = Roles.signerIds(participants, roles, local)
+        val localAuditors = Roles.auditorIds(participants, roles, local)
+        val relay = input("Relay host:port").apply { setText(relayDefault()) }
+        val pass = input("Room passphrase", password = true)
+        val who = participantSpinner(participantCount)
+        val out = text("—", 11f, TEXT, mono = true)
+
+        render(page(title = "Distributed signing") {
+            addView(text(
+                "Review-first signer: this device receives the PCZT, inspects it locally " +
+                    "(recipient, amount, fee, outputs) and asks you to approve or reject. " +
+                    "No share is used before that decision.",
+                12f, MUTED,
+            ))
+            addView(spacer(12))
+            addView(relay)
+            addView(spacer(8))
+            addView(pass)
+            addView(spacer(8))
+            addView(who)
+            addView(spacer(8))
+            addView(secondary("Show room id") {
+                val ph = pass.text.toString()
+                if (ph.isEmpty()) { toast("Enter the room passphrase first"); return@secondary }
+                val room = distributedRoomId(ph)
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Room id")
+                    .setMessage("Compare this id on both devices. It is derived from the passphrase and is the only thing the relay sees.\n\n$room")
+                    .setPositiveButton("Copy") { _, _ -> copy(room) }
+                    .setNegativeButton("Close", null)
+                    .show()
+            })
+            addView(spacer(14))
+            addView(card {
+                addView(text("SIGNER · REVIEW FIRST", 10f, MUTED, bold = true))
+                addView(spacer(6))
+                if (localSigners.isEmpty()) {
+                    addView(text(
+                        if (localAuditors.isNotEmpty()) {
+                            "This device holds only auditor share(s) ${localAuditors.joinToString(", ")}: " +
+                                "view-only in this app, no signing path."
+                        } else {
+                            "No signing share is present on this device."
+                        },
+                        11f, WARN,
+                    ))
+                } else {
+                    addView(text(
+                        "Wait for a request, inspect it, then approve or reject. " +
+                            "Rejection is explicit and reported to the initiator.",
+                        11f, MUTED,
+                    ))
+                    addView(spacer(10))
+                    addView(primary("Wait for request and review") {
+                        beginSignerPeek(
+                            who.selectedItemPosition + 1,
+                            relay.text.toString().trim(),
+                            pass.text.toString(),
+                            out,
+                        )
+                    })
+                }
+            })
+            addView(spacer(10))
+            addView(card {
+                addView(text("DEVICE IDENTITY", 10f, MUTED, bold = true))
+                addView(spacer(4))
+                addView(text(DeviceIdentity.labelOrUnavailable(store.stateDir), 11f, TEXT, mono = true))
+                addView(spacer(6))
+                addView(text(
+                    "Roster-bound requests name this fingerprint. Compare it out of band " +
+                        "with the other participants before approving anything.",
+                    10f, MUTED,
+                ))
+                addView(spacer(10))
+                addView(text(
+                    "Initiator: build the payment in Send → Review. Starting a session " +
+                        "requires a confirmed roster; without one the request is refused.",
+                    10f, MUTED,
+                ))
+                addView(spacer(8))
+                addView(secondary("Device identities & roster") { showRoster() })
+            })
+            addView(spacer(16))
+            addView(card { addView(text("RESULT", 10f, MUTED, bold = true)); addView(spacer(6)); addView(out) })
+            addView(spacer(10))
+            addView(text(Roles.DISCLAIMER, 10f, MUTED))
+        })
+    }
+
+    // ---------- review-first distributed signer ----------
+
+    private data class SignerContext(
+        val participant: Int,
+        val shareId: String,
+        val relay: String,
+        val passphrase: String,
+        val request: SignRequestData,
+    )
+
+    private fun beginSignerPeek(
+        participant: Int,
+        relay: String,
+        passphrase: String,
+        out: TextView,
+        timeoutSecs: Long = 120L,
+    ) {
+        val acc = store.account ?: return toast("No vault")
+        val localId = "%02d".format(participant)
+        if (!store.localShareIds().contains(localId)) {
+            toast("Participant $localId has no share on this device")
+            return
+        }
+        if (!acc.participants.contains(localId)) {
+            toast("Participant $localId is not part of this vault")
+            return
+        }
+        if (!Roles.canSign(acc.participants, acc.participantRoles, localId)) {
+            toast("Participant $localId is an auditor on this device and cannot sign")
+            return
+        }
+        if (passphrase.length < 8) {
+            toast("Enter the room passphrase (8+ characters)")
+            return
+        }
+
+        authorizeSecrets("Receive the signing request") {
+            busy("Waiting for a signing request…") {
+                var peekError: Throwable? = null
+                var request: SignRequestData? = null
+                try {
+                    request = store.withShare(localId) { share ->
+                        SecurityBridge.peek(
+                            participant, passphrase, relay, share, store.stateDir, timeoutSecs,
+                        )
+                    }
+                } catch (t: Throwable) {
+                    peekError = t
+                }
+                // The share is no longer needed once the request is in memory.
+                store.lockSecrets()
+
+                val req = request
+                if (req == null) {
+                    main.post {
+                        hideBusy()
+                        out.text = "FAILED: ${errText(peekError ?: IllegalStateException("no request"))}"
+                    }
+                    return@busy
+                }
+
+                val ctx = SignerContext(participant, localId, relay, passphrase, req)
+                val view = try {
+                    SecurityBridge.inspect(req.pczt, acc.fvkHex.take(64), vaultAddressForInspection(acc))
+                } catch (t: Throwable) {
+                    signerContext = ctx
+                    main.post { hideBusy(); showSignerInspectionFailed(ctx, errText(t)) }
+                    return@busy
+                }
+                signerContext = ctx
+                SigningApprovals.state.clear()
+                main.post { hideBusy(); showSignerReview(ctx, view) }
+            }
+        }
+    }
+
+    private fun showSignerReview(ctx: SignerContext, view: SignerTxViewData) {
+        currentScreen = "signer_review"
+        val acc = store.account
+        val decision = ReviewPolicy.evaluate(
+            view = view,
+            expectedAkHex = acc?.fvkHex?.take(64) ?: "",
+            vaultAddress = vaultAddressForInspection(acc),
+            requestIntentHashHex = ctx.request.intentHashHex,
+        )
+        val extraReasons = mutableListOf<String>()
+        if (ctx.request.vaultAkHex.isNotBlank() &&
+            !ctx.request.vaultAkHex.equals(view.vaultAkHex, ignoreCase = true)
+        ) {
+            extraReasons += "The request names a vault key that differs from the inspected transaction."
+        }
+        if (ctx.request.intentHashHex.isBlank()) {
+            extraReasons += "The request carries no intent hash, so it cannot be bound to this approval."
+        }
+        if (ctx.request.threshold > 0 && ctx.request.threshold != (acc?.threshold ?: 0)) {
+            extraReasons += "The request threshold does not match this vault's threshold."
+        }
+        val canApprove = decision.canApprove && extraReasons.isEmpty()
+
+        render(page(title = "Check transaction", backTo = { confirmAbandonSignerRequest() }) {
+            addView(card {
+                addView(text("REVIEW BEFORE SIGNING", 10f, DANGER, bold = true))
+                addView(spacer(4))
+                addView(text(ReviewPolicy.IRREVERSIBLE_WARNING, 11f, WARN))
+            })
+            addView(spacer(10))
+            addView(card {
+                addView(text("SIGNING REQUEST", 10f, MUTED, bold = true))
+                addView(spacer(4))
+                kv("Request", ReviewPolicy.shortHex(ctx.request.requestId))
+                kv("Initiator", "participant %02d".format(ctx.request.initiator))
+                kv("Threshold", "${ctx.request.threshold} of ${acc?.participants?.size ?: 0}")
+                DeviceIdentity.current()?.let {
+                    kv("This device", IdentityDisplay.short(it.fingerprint))
+                }
+                if (ctx.request.sessionId.isNotBlank()) kv("Session", ReviewPolicy.shortHex(ctx.request.sessionId))
+            })
+            addView(spacer(10))
+            addView(card {
+                addView(text("TRANSACTION", 10f, MUTED, bold = true))
+                addView(spacer(6))
+                kv("Vault ak", ReviewPolicy.shortHex(view.vaultAkHex))
+                kv("Network", view.network.ifBlank { "not reported" })
+                kv("Recipient", view.recipient.ifBlank { "not reported" })
+                kv("Amount", ReviewPolicy.zec(view.amountZat))
+                kv("Fee", ReviewPolicy.zec(view.feeZat))
+                if (view.memo.isNotBlank()) kv("Memo", view.memo)
+                kv("Spends", view.spends.toString())
+                kv("Intent", ReviewPolicy.shortHex(view.intentHashHex))
+                if (view.sighashHex.isNotBlank()) kv("Sighash", ReviewPolicy.shortHex(view.sighashHex))
+                if (decision.changeDetected) kv("Change", "vault-address output identified")
+            })
+            if (view.outputs.isNotEmpty()) {
+                addView(spacer(10))
+                addView(card {
+                    addView(text("OUTPUTS", 10f, MUTED, bold = true))
+                    addView(spacer(4))
+                    view.outputs.forEachIndexed { index, output ->
+                        addView(text("${index + 1}. $output", 10f, TEXT, mono = true))
+                    }
+                })
+            }
+            if (view.unknownOutputs.isNotEmpty()) {
+                addView(spacer(10))
+                addView(card {
+                    addView(text("UNKNOWN OUTPUTS · APPROVAL BLOCKED", 11f, DANGER, bold = true))
+                    view.unknownOutputs.forEachIndexed { index, output ->
+                        addView(text("${index + 1}. $output", 10f, DANGER, mono = true))
+                    }
+                })
+            }
+            if (!canApprove) {
+                addView(spacer(10))
+                addView(card {
+                    addView(text("CANNOT APPROVE", 11f, DANGER, bold = true))
+                    addView(spacer(4))
+                    (decision.reasons + extraReasons).forEach { reason ->
+                        addView(text("• $reason", 11f, DANGER))
+                    }
+                })
+            }
+            addView(spacer(10))
+            decision.warnings
+                .filter { it != ReviewPolicy.IRREVERSIBLE_WARNING }
+                .forEach { warning ->
+                    addView(text("⚠ $warning", 10f, WARN))
+                    addView(spacer(4))
+                }
+            addView(spacer(12))
+            if (canApprove) {
+                addView(primary("Approve and sign") { approveSignerRequest(ctx, view) })
+                addView(spacer(8))
+            }
+            addView(dangerOutline("Reject request") { promptReject(ctx) })
+        })
+    }
+
+    private fun showSignerInspectionFailed(ctx: SignerContext, reason: String) {
+        currentScreen = "signer_review"
+        render(page(title = "Check transaction", backTo = { confirmAbandonSignerRequest() }) {
+            addView(card {
+                addView(text("INSPECTION FAILED · APPROVAL DISABLED", 11f, DANGER, bold = true))
+                addView(spacer(6))
+                addView(text(
+                    "The PCZT could not be parsed locally, so this device cannot show what it " +
+                        "would sign. Nothing will be approved.",
+                    11f, MUTED,
+                ))
+                addView(spacer(6))
+                addView(text(reason, 10f, DANGER, mono = true))
+            })
+            addView(spacer(10))
+            addView(card {
+                kv("Request", ReviewPolicy.shortHex(ctx.request.requestId))
+                kv("Initiator", "participant %02d".format(ctx.request.initiator))
+                kv("Threshold", ctx.request.threshold.toString())
+                kv("PCZT size", "${ctx.request.pczt.size} bytes")
+            })
+            addView(spacer(12))
+            addView(dangerOutline("Reject request") { promptReject(ctx) })
+            addView(spacer(8))
+            addView(secondary("Back") { confirmAbandonSignerRequest() })
+        })
+    }
+
+    private fun approveSignerRequest(ctx: SignerContext, view: SignerTxViewData) {
+        val acc = store.account
+        val decision = ReviewPolicy.evaluate(
+            view = view,
+            expectedAkHex = acc?.fvkHex?.take(64) ?: "",
+            vaultAddress = vaultAddressForInspection(acc),
+            requestIntentHashHex = ctx.request.intentHashHex,
+        )
+        if (!decision.canApprove) {
+            toast(decision.reasons.firstOrNull() ?: "This request cannot be approved")
+            return
+        }
+        if (!ctx.request.intentHashHex.equals(view.intentHashHex, ignoreCase = true)) {
+            toast("Intent hash mismatch — refusing to approve")
+            return
+        }
+
+        // Memory only, single use, expires after five minutes.
+        SigningApprovals.state.remember(
+            view.intentHashHex, view.recipient, view.amountZat, view.feeZat,
+        )
+        authorizeSecrets("Sign transaction") {
+            val approved = SigningApprovals.state.consume(
+                view.intentHashHex, view.recipient, view.amountZat, view.feeZat,
+            )
+            if (!approved) {
+                toast("Approval expired or the transaction changed. Review it again.")
+                SigningApprovals.state.clear()
+                return@authorizeSecrets
+            }
+            busy("Sending your approval and signature share…") {
+                try {
+                    val result = store.withShare(ctx.shareId) { share ->
+                        SecurityBridge.commit(
+                            ctx.participant,
+                            ctx.passphrase,
+                            ctx.relay,
+                            share,
+                            ctx.request.requestId,
+                            view.intentHashHex,
+                            store.stateDir,
+                            180L,
+                        )
+                    }
+                    store.lockSecrets()
+                    logSigning(
+                        view.sighashHex,
+                        if (result.isBlank()) "committed" else result,
+                        "remote-approved",
+                    )
+                    main.post {
+                        hideBusy()
+                        signerContext = null
+                        showSignerApproved(ctx, view, result)
+                    }
+                } catch (t: Throwable) {
+                    store.lockSecrets()
+                    main.post {
+                        hideBusy()
+                        showError("Signing failed", t) { showSignerReview(ctx, view) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun promptReject(ctx: SignerContext) {
+        AlertDialog.Builder(this)
+            .setTitle("Reject this request?")
+            .setMessage(
+                "The initiator is told that this device refused to sign. " +
+                    "No signature share is produced.",
+            )
+            .setPositiveButton("Reject") { _, _ -> rejectSignerRequest(ctx, "rejected by signer") }
+            .setNegativeButton("Keep reviewing", null)
+            .show()
+    }
+
+    private fun rejectSignerRequest(ctx: SignerContext, reason: String) {
+        SigningApprovals.state.clear()
+        val run: () -> Unit = {
+            busy("Rejecting the request…") {
+                try {
+                    store.withShare(ctx.shareId) { share ->
+                        SecurityBridge.reject(
+                            ctx.participant,
+                            ctx.passphrase,
+                            ctx.relay,
+                            ctx.request.requestId,
+                            reason,
+                            store.stateDir,
+                        )
+                    }
+                    store.lockSecrets()
+                    main.post {
+                        hideBusy()
+                        signerContext = null
+                        toast("Request rejected")
+                        showDistributedSigning()
+                    }
+                } catch (t: Throwable) {
+                    store.lockSecrets()
+                    // Fail closed: the initiator will time out; nothing was signed.
+                    main.post {
+                        hideBusy()
+                        signerContext = null
+                        toast("Rejected locally; relay message failed: ${errText(t)}")
+                        showDistributedSigning()
+                    }
+                }
+            }
+        }
+        if (store.isUnlocked()) {
+            run()
+        } else {
+            authorizeSecrets("Reject the signing request") { run() }
+        }
+    }
+
+    private fun confirmAbandonSignerRequest() {
+        val ctx = signerContext
+        if (ctx == null) {
+            showDistributedSigning()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Leave without approving?")
+            .setMessage("Leaving this screen rejects the request. No share is used.")
+            .setPositiveButton("Reject and close") { _, _ ->
+                rejectSignerRequest(ctx, "closed by signer without approval")
+            }
+            .setNegativeButton("Keep reviewing", null)
+            .show()
+    }
+
+    private fun showSignerApproved(ctx: SignerContext, view: SignerTxViewData, result: String) {
+        currentScreen = "signer_done"
+        render(page(title = "Approved", backTo = { showDistributedSigning() }) {
+            addView(card {
+                addView(text("Your signature share was sent", 15f, GREEN, bold = true))
+                addView(spacer(8))
+                kv("Request", ReviewPolicy.shortHex(ctx.request.requestId))
+                kv("Recipient", ReviewPolicy.shortHex(view.recipient, 12, 8))
+                kv("Amount", ReviewPolicy.zec(view.amountZat))
+                kv("Fee", ReviewPolicy.zec(view.feeZat))
+                if (result.isNotBlank()) kv("Result", ReviewPolicy.shortHex(result, 12, 8))
+            })
+            addView(spacer(12))
+            addView(text(
+                "The initiator can now aggregate the threshold. This device cannot " +
+                    "broadcast on its own.",
+                11f, MUTED,
+            ))
+            addView(spacer(14))
+            addView(primary("Back to signing") { showDistributedSigning() })
+            addView(spacer(8))
+            addView(secondary("View history") { showHistory() })
+        })
+    }
+
+    // ---------- legacy diagnostics paths ----------
+
+    private fun confirmLegacyBlind(
+        participant: Int,
+        relay: String,
+        pass: String,
+        out: TextView,
+    ) {
+        AlertDialog.Builder(this)
+            .setTitle("Legacy blind signer")
+            .setMessage(
+                "This path signs whatever request arrives without showing the transaction " +
+                    "and without an approved intent hash. It exists only for testnet " +
+                    "diagnostics. Use the review-first signer for anything that matters.",
+            )
+            .setPositiveButton("Run blind signer") { _, _ ->
+                participateDistributedLegacy(participant, relay, pass, out)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun participateDistributedLegacy(
+        participant: Int,
+        relay: String,
+        pass: String,
+        out: TextView,
+    ) {
+        val acc = store.account ?: return toast("No vault")
+        val localId = "%02d".format(participant)
+        if (!store.localShareIds().contains(localId)) {
+            toast("Participant $localId has no share on this device")
+            return
+        }
+        if (!acc.participants.contains(localId)) {
+            toast("Participant $localId is not part of this vault")
+            return
+        }
+        if (!Roles.canSign(acc.participants, acc.participantRoles, localId)) {
+            toast("Auditor shares cannot sign")
+            return
+        }
+        authorizeSecrets("Legacy blind signing (diagnostics)") {
+            busy("Legacy blind signer: waiting up to 60 s…") {
+                try {
+                    val id = store.withShare(localId) { share ->
+                        distributedSignParticipate(participant.toUShort(), pass, relay, share, 60u)
+                    }
+                    store.lockSecrets()
+                    logSigning("legacy-blind", id, "legacy-blind-signed")
+                    main.post {
+                        hideBusy()
+                        out.text = "legacy blind signer signed request $id\n(no local review)"
+                    }
+                } catch (t: Throwable) {
+                    store.lockSecrets()
+                    main.post { hideBusy(); out.text = "FAILED: ${errText(t)}" }
+                }
+            }
+        }
+    }
+
+    private fun askDistributedPass(prop: PcztProposal) {
+        val pass = input("Room passphrase", password = true)
+        AlertDialog.Builder(this)
+            .setTitle("Distributed 2-of-3 signing")
+            .setMessage(
+                "The second signer must be waiting on the Signing screen with the same " +
+                    "passphrase. That device will inspect this transaction and approve or " +
+                    "reject it; this device asks for the device lock before using its share.",
+            )
+            .setView(pass)
+            .setPositiveButton("Start") { _, _ -> signDistributed(prop, pass.text.toString()) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun signDistributed(prop: PcztProposal, pass: String) {
+        val acc = store.account ?: return toast("No vault")
+        val slot = Roles.signerIds(
+            acc.participants,
+            acc.participantRoles,
+            store.localShareIds(),
+        ).firstOrNull() ?: return toast("No signing share on this device (auditor shares cannot sign)")
+        val participant = slot.toIntOrNull() ?: return toast("Bad participant id")
+        val relay = relayDefault()
+
+        // Signer inspection is a hard precondition, exactly as for local signing.
+        if (inspectedProposalOrRefuse(prop) == null) return
+
+        // Pure, fail-closed preconditions. The bridge check comes first so a
+        // stale build never falls back to the legacy blind start.
+        val roster = try {
+            if (SecurityBridge.rosterAvailable()) {
+                RosterSummary.parse(SecurityBridge.rosterState(store.stateDir, pass))
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        val identityFingerprint = try {
+            DeviceIdentity.ensure(store.stateDir).fingerprint
+        } catch (_: Throwable) {
+            null
+        }
+        val check = SigningPreconditions.initiator(
+            pczt = prop.pczt,
+            spends = prop.spends.size,
+            bridgeAvailable = SecurityBridge.pcztStartAvailable(),
+            identityFingerprint = identityFingerprint,
+            roster = roster,
+            ownSlot = slot,
+            confirmedRosterHash = RosterAdoptions.state.confirmedHash(),
+        )
+        if (check is InitiatorCheck.Refused) {
+            AlertDialog.Builder(this)
+                .setTitle("Roster-bound signing refused")
+                .setMessage(check.reason)
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
+        authorizeSecrets("Sign distributed transaction") {
+            busy("Roster-bound FROST: waiting for the second signer…") {
+                try {
+                    val identity = DeviceIdentity.ensure(store.stateDir)
+                    val share = store.shareFor(slot)
+                    val sig = SecurityBridge.distributedSignStartPczt(
+                        participant = participant,
+                        roomPassphrase = pass,
+                        relayUrl = relay,
+                        pczt = prop.pczt,
+                        share = share,
+                        identityHandle = identity.handle,
+                        stateDir = store.stateDir,
+                        timeoutSecs = 180L,
+                        threshold = acc.threshold,
+                    )
+                    // Several own spends may share one alpha; Rust accepts them
+                    // only when every own alpha is identical and returns the
+                    // aggregated signature for that randomizer. Applying it to
+                    // each action re-verifies against that action's rk.
+                    var pczt = prop.pczt
+                    for (spend in prop.spends) {
+                        pczt = applySpendSignature(
+                            pczt,
+                            prop.sighashHex,
+                            spend.actionIndex,
+                            sig,
+                            spend.pool,
+                        )
+                    }
+                    store.lockSecrets()
+                    main.post {
+                        hideBusy()
+                        busy("Generating Halo2 proofs (may take a minute)…") {
+                            try {
+                                val tx = proveAndExtract(pczt)
+                                lastTx = tx.txBytes
+                                lastTxid = tx.txidHex
+                                logSigning(prop.sighashHex, tx.txidHex, "distributed-roster")
+                                main.post { hideBusy(); showBroadcast(tx.txidHex, tx.txBytes.size) }
+                            } catch (t: Throwable) {
+                                main.post { hideBusy(); showError("Proving failed", t) }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    store.lockSecrets()
+                    main.post {
+                        hideBusy()
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Roster-bound signing failed")
+                            .setMessage("${errText(t)}\n\nNothing was signed.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- operations ----------
+
+    private fun refreshStatus() {
+        if (store.account == null) return
+        io.execute {
+            val st = try { walletStatus(store.dbPath) } catch (_: Throwable) { null }
+            main.post { if (st != null && isShowingDashboard()) { status = st } }
+        }
+    }
+
+    private fun isShowingDashboard(): Boolean = true
+
+    private fun doSync() {
+        val acc = store.account ?: return
+        busy("Syncing with testnet lightwalletd…") {
+            try {
+                if (!acc.imported || acc.unifiedAddress.isEmpty()) {
+                    val va = walletImportVault(store.dbPath, acc.fvkHex, "Frost Wallet", acc.server)
+                    store.saveAccount(acc.copy(unifiedAddress = va.unifiedAddress, birthday = va.birthdayHeight.toInt(), imported = true))
+                }
+                val st = walletSync(store.dbPath, acc.server)
+                main.post {
+                    hideBusy()
+                    status = st
+                    showDashboard()
+                }
+            } catch (t: Throwable) {
+                main.post {
+                    hideBusy()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Sync failed")
+                        .setMessage(errText(t))
+                        .setPositiveButton("Retry") { _, _ -> doSync() }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun logSigning(sighash: String, txid: String, status: String) {
+        val prefs = getSharedPreferences("zkf_wallet", MODE_PRIVATE)
+        val arr = try { org.json.JSONArray(prefs.getString("signing_log", "[]")) } catch (_: Throwable) { org.json.JSONArray() }
+        arr.put(org.json.JSONObject().apply {
+            put("time", fmt.format(Date()))
+            put("sighash", sighash.take(16))
+            put("txid", txid.take(16))
+            put("status", status)
+        })
+        prefs.edit().putString("signing_log", arr.toString(2)).apply()
+    }
+
+    // ---------- device authentication & sealed secrets ----------
+
+    /**
+     * App-level gate for operations that do not touch the share itself
+     * (delete, roles, server change). The sensitive action runs only in
+     * `onAuthorized`.
+     */
+    private fun requireUserAuth(reason: String, onAuthorized: () -> Unit) {
+        BiometricGate.authenticate(
+            this,
+            title = "Confirm it's you",
+            subtitle = "Authorize: $reason",
+            cipher = null,
+            onAuthorized = { onAuthorized() },
+            onFailure = { showAuthFailure(it) },
+        )
+    }
+
+    private fun showAuthFailure(message: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Authorization failed")
+            .setMessage("$message\n\nNothing was changed.")
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    /**
+     * Unlocks the wrap secret (and therefore the local shares) after device
+     * authentication. On API 30+ the Keystore key itself is auth-bound, so the
+     * OS enforces the gate; on API 24–29 the app-level prompt is the gate and
+     * the limitation is documented.
+     */
+    private fun authorizeSecrets(reason: String, onReady: () -> Unit) {
+        when (store.sealMode()) {
+            WalletStore.SealMode.NONE -> onReady()
+
+            WalletStore.SealMode.LEGACY -> BiometricGate.authenticate(
+                this,
+                "Confirm it's you",
+                "Authorize: $reason",
+                null,
+                onAuthorized = {
+                    try {
+                        store.unlockLegacy()
+                    } catch (t: Throwable) {
+                        handleSealError(t, reason, onReady)
+                        return@authenticate
+                    }
+                    // Existing legacy vault on API 30+: offer a one-time re-seal
+                    // with the device-lock-bound key after a successful auth.
+                    if (AuthSealer.supported() && !prefs().getBoolean("reseal_skipped", false)) {
+                        offerReseal(reason, onReady)
+                    } else {
+                        onReady()
+                    }
+                },
+                onFailure = { showAuthFailure(it) },
+            )
+
+            WalletStore.SealMode.AUTH -> {
+                val iv = store.authIv()
+                if (iv == null) {
+                    showAuthFailure(
+                        "The protected vault key is unreadable. Restore a participant backup.",
+                    )
+                    return
+                }
+                val cipher = try {
+                    AuthSealer.decryptCipher(iv)
+                } catch (t: Throwable) {
+                    handleSealError(t, reason, onReady)
+                    return
+                }
+                BiometricGate.authenticate(
+                    this,
+                    "Confirm it's you",
+                    "Authorize: $reason",
+                    cipher,
+                    onAuthorized = { unlocked ->
+                        val use = unlocked ?: cipher
+                        try {
+                            store.unlockWithAuthCipher(use)
+                        } catch (t: Throwable) {
+                            handleSealError(t, reason, onReady)
+                            return@authenticate
+                        }
+                        retireLegacySealAfterProvenUnlock(onReady)
+                    },
+                    onFailure = { showAuthFailure(it) },
+                )
+            }
+        }
+    }
+
+    /**
+     * Creates the seal for a brand-new vault/import. On API 30+ this returns an
+     * auth-bound encrypt cipher (already unlocked by the prompt); on older
+     * devices it returns null after the app-level gate.
+     */
+    private fun authorizeNewSeal(
+        reason: String,
+        onReady: (Cipher?) -> Unit,
+        onFailed: () -> Unit,
+    ) {
+        if (store.sealMode() != WalletStore.SealMode.NONE) {
+            authorizeSecrets(reason) { onReady(null) }
+            return
+        }
+        if (!AuthSealer.supported()) {
+            BiometricGate.authenticate(
+                this,
+                "Confirm it's you",
+                "Authorize: $reason",
+                null,
+                onAuthorized = { onReady(null) },
+                onFailure = { showAuthFailure(it); onFailed() },
+            )
+            return
+        }
+        val cipher = try {
+            AuthSealer.encryptCipher()
+        } catch (t: Throwable) {
+            showAuthFailure(KeystorePolicy.message(KeystorePolicy.classify(t)))
+            onFailed()
+            return
+        }
+        BiometricGate.authenticate(
+            this,
+            "Protect the new share",
+            "Authorize: $reason",
+            cipher,
+            onAuthorized = { unlocked -> onReady(unlocked ?: cipher) },
+            onFailure = { showAuthFailure(it); onFailed() },
+        )
+    }
+
+    /**
+     * Fail-closed handling of Keystore errors. Never deletes shares: falls back
+     * to the retained legacy seal when possible, otherwise asks for a restore.
+     */
+    private fun handleSealError(t: Throwable, reason: String, onRecovered: () -> Unit) {
+        val status = KeystorePolicy.classify(t)
+        // The legacy copy can only rescue us if we are not already using it.
+        val legacyUsable = store.hasLegacySeal() &&
+            store.sealMode() != WalletStore.SealMode.LEGACY
+        when (KeystorePolicy.action(status, legacyUsable)) {
+            RecoveryAction.RETRY_AUTH -> {
+                val builder = AlertDialog.Builder(this)
+                    .setTitle("Device lock required")
+                    .setMessage(KeystorePolicy.message(status))
+                    .setPositiveButton("Retry") { _, _ -> authorizeSecrets(reason, onRecovered) }
+                    .setNegativeButton("Cancel", null)
+                if (legacyUsable) {
+                    builder.setNeutralButton("Use legacy copy") { _, _ ->
+                        try {
+                            store.unlockLegacy()
+                        } catch (e: Throwable) {
+                            showAuthFailure(KeystorePolicy.message(KeystorePolicy.classify(e)))
+                            return@setNeutralButton
+                        }
+                        offerReseal(reason, onRecovered)
+                    }
+                }
+                builder.show()
+            }
+
+            RecoveryAction.USE_LEGACY_SEAL -> AlertDialog.Builder(this)
+                .setTitle("Protected key unavailable")
+                .setMessage(
+                    KeystorePolicy.message(status) + "\n\nA legacy sealed copy is still on this " +
+                        "device. Continue with it? It is weaker (not bound to the screen lock); " +
+                        "re-sealing with the current device lock is offered next.",
+                )
+                .setPositiveButton("Continue") { _, _ ->
+                    try {
+                        store.unlockLegacy()
+                    } catch (e: Throwable) {
+                        showAuthFailure(KeystorePolicy.message(KeystorePolicy.classify(e)))
+                        return@setPositiveButton
+                    }
+                    offerReseal(reason, onRecovered)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+
+            RecoveryAction.RESTORE_BACKUP -> AlertDialog.Builder(this)
+                .setTitle("Vault key unusable")
+                .setMessage(
+                    KeystorePolicy.message(status) +
+                        "\n\nShares were not deleted. Restore a participant backup " +
+                        "(Participants → Add / import participant share) to continue on this device.",
+                )
+                .setPositiveButton("OK", null)
+                .show()
+
+            RecoveryAction.WAIT_AND_RETRY -> AlertDialog.Builder(this)
+                .setTitle("Device lock locked out")
+                .setMessage(KeystorePolicy.message(status))
+                .setPositiveButton("Retry") { _, _ -> authorizeSecrets(reason, onRecovered) }
+                .setNegativeButton("Cancel", null)
+                .show()
+
+            else -> showAuthFailure(KeystorePolicy.message(status))
+        }
+    }
+
+    /** Re-binds the (already unlocked) wrap secret to the current device lock. */
+    private fun offerReseal(reason: String, onDone: () -> Unit) {
+        if (!AuthSealer.supported()) {
+            onDone()
+            return
+        }
+        val cipher = try {
+            AuthSealer.encryptCipher()
+        } catch (t: Throwable) {
+            prefs().edit().putBoolean("reseal_skipped", true).apply()
+            showAuthFailure(
+                "The vault stays on the legacy seal. " +
+                    KeystorePolicy.message(KeystorePolicy.classify(t)),
+            )
+            onDone()
+            return
+        }
+        BiometricGate.authenticate(
+            this,
+            "Protect the vault again",
+            "Authorize: re-seal with your device lock",
+            cipher,
+            onAuthorized = { unlocked ->
+                val use = unlocked ?: cipher
+                try {
+                    store.migrateToAuth(use)
+                    prefs().edit().putBoolean("reseal_skipped", false).apply()
+                } catch (_: Throwable) {
+                    prefs().edit().putBoolean("reseal_skipped", true).apply()
+                    toast("Could not re-seal; continuing with the legacy seal")
+                }
+                onDone()
+            },
+            onFailure = { message ->
+                prefs().edit().putBoolean("reseal_skipped", true).apply()
+                showAuthFailure(message)
+                onDone()
+            },
+        )
+    }
+
+    /**
+     * Retires the retained non-auth sealed copy once the auth-bound key has
+     * actually decrypted a local share on this device.
+     *
+     * Until this proof exists the legacy copy is kept (recovery). Only the
+     * sealed wrap value is deleted — never a share file.
+     */
+    private fun retireLegacySealAfterProvenUnlock(onDone: () -> Unit) {
+        if (!store.hasLegacySeal() || store.sealMode() != WalletStore.SealMode.AUTH) {
+            onDone()
+            return
+        }
+        io.execute {
+            val proven = try {
+                val first = store.localShareIds().firstOrNull() ?: error("no local share")
+                store.shareFor(first)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (proven) {
+                val removed = store.removeLegacySealBestEffort()
+                if (removed) {
+                    store.markLegacySealRemoved()
+                    store.appendAudit(
+                        localActor(),
+                        "legacy_seal_retired",
+                        "-",
+                        "protected unlock decrypted a share",
+                    )
+                }
+            }
+            main.post { onDone() }
+        }
+    }
+
+    private fun sealModeLabel(): String {
+        if (!store.hasWallet()) return "no vault"
+        return when (store.sealMode()) {
+            WalletStore.SealMode.AUTH -> "device-lock bound Keystore key"
+            WalletStore.SealMode.LEGACY -> "legacy app seal (device lock required by the app only)"
+            WalletStore.SealMode.NONE -> "no sealed shares"
+        }
+    }
+
+    private fun sealHonestyLine(): String {
+        if (!store.hasWallet()) return "No vault on this device."
+        return when (store.sealMode()) {
+            WalletStore.SealMode.AUTH -> when {
+                store.hasLegacySeal() ->
+                    "Legacy non-auth copy still present: code with app-sandbox access could " +
+                        "bypass the OS-enforced key. It is removed automatically after the " +
+                        "protected key successfully decrypts a share."
+
+                store.legacySealRemovalRecorded() ->
+                    "Legacy copy removed after a successful protected unlock. OS enforcement " +
+                        "now covers the only local wrap secret."
+
+                else -> "Only the device-lock bound key protects the local shares."
+            }
+
+            WalletStore.SealMode.LEGACY ->
+                "No OS-enforced key on this vault: the device lock is enforced by the app " +
+                    "prompt only. Re-seal after a successful unlock to strengthen it."
+
+            WalletStore.SealMode.NONE -> "No sealed shares are present."
+        }
+    }
+
+    // ---------- UI helpers ----------
+
+    private fun navPage(
+        current: String,
+        title: String,
+        onRefresh: (() -> Unit)? = null,
+        body: LinearLayout.() -> Unit,
+    ): View {
+        currentScreen = current
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(BG)
+        }
+        val ll = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(32))
+        }
+        ll.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text(title, 28f, TEXT, bold = true),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (onRefresh != null) {
+                addView(TextView(this@MainActivity).apply {
+                    text = "\u21bb"
+                    textSize = 22f
+                    setTextColor(MUTED)
+                    contentDescription = "Sync now"
+                    setPadding(dp(14), dp(2), dp(4), dp(2))
+                    setOnClickListener { onRefresh() }
+                })
+            }
+        })
+        ll.addView(spacer(12))
+        ll.body()
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(ll)
+        }
+        val content: View
+        if (onRefresh != null) {
+            val srl = SwipeRefreshLayout(this).apply {
+                setColorSchemeColors(ACCENT)
+                setProgressBackgroundColorSchemeColor(CARD)
+                setOnRefreshListener {
+                    isRefreshing = true
+                    onRefresh()
+                }
+                addView(scroll)
+            }
+            swipe = srl
+            content = srl
+        } else {
+            swipe = null
+            content = scroll
+        }
+        root.addView(content, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+        ))
+        root.addView(bottomNav(current), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        return root
+    }
+
+    private fun bottomNav(current: String): View {
+        val outer = FrameLayout(this).apply {
+            setPadding(dp(14), dp(6), dp(14), dp(10))
+            setBackgroundColor(BG)
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(28).toFloat()
+                setColor(Color.parseColor("#1C1C1C"))
+                setStroke(dp(1), Color.parseColor("#2E2E2E"))
+            }
+            elevation = dp(10).toFloat()
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        val entries = listOf(
+            Triple("wallet", L.t("wallet"), R.drawable.wallet_24),
+            Triple("history", L.t("history"), R.drawable.transaction_filled_24),
+            Triple("send", L.t("send"), R.drawable.arrow_out_24),
+            Triple("settings", L.t("settings"), R.drawable.settings_filled_24),
+        )
+        entries.forEach { (key, label, icon) ->
+            val selected = key == current
+            val item = TextView(this).apply {
+                text = label
+                textSize = 11f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                typeface = manrope(selected)
+                setTextColor(if (selected) ACCENT else MUTED)
+                setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0)
+                setCompoundDrawableTintList(
+                    android.content.res.ColorStateList.valueOf(if (selected) ACCENT else MUTED),
+                )
+                compoundDrawablePadding = dp(4)
+                setPadding(dp(4), dp(9), dp(4), dp(9))
+                if (selected) {
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(18).toFloat()
+                        setColor(Color.parseColor("#292929"))
+                    }
+                }
+                foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Color.parseColor("#33FFFFFF")),
+                    null,
+                    null,
+                )
+                setOnClickListener {
+                    when (key) {
+                        "wallet" -> showDashboard()
+                        "history" -> showHistory()
+                        "send" -> showSend()
+                        "settings" -> showSettings()
+                    }
+                }
+            }
+            bar.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        outer.addView(bar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        return outer
+    }
+
+    private fun rule(): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
+        setBackgroundColor(HAIR)
+    }
+
+    private fun sectionLabel(s: String): View = TextView(this).apply {
+        text = s.uppercase()
+        textSize = 9f
+        letterSpacing = 0.18f
+        typeface = manrope(true)
+        setTextColor(MUTED)
+    }
+
+    private fun ledgerChip(label: String): View = TextView(this).apply {
+        text = label
+        textSize = 9f
+        letterSpacing = 0.14f
+        typeface = manrope(true)
+        setTextColor(MUTED)
+        setPadding(dp(10), dp(5), dp(10), dp(5))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(6).toFloat()
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(1), HAIR)
+        }
+    }
+
+    private fun bonePrimary(label: String, icon: Int? = null, onClick: () -> Unit): View =
+        MaterialButton(this).apply {
+            text = label
+            textSize = 14f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
+            setTextColor(INK)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(BONE)
+            cornerRadius = dp(26)
+            isAllCaps = false
+            if (icon != null) {
+                setIconResource(icon)
+                iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                iconPadding = dp(8)
+                iconTint = android.content.res.ColorStateList.valueOf(INK)
+            }
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
+            )
+        }
+
+    private fun showAddress(address: String) {
+        if (address.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("Unified address")
+            .setMessage(address)
+            .setPositiveButton("Copy") { _, _ -> copy(address) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun page(
+        back: Boolean = true,
+        title: String,
+        backTo: (() -> Unit)? = null,
+        body: LinearLayout.() -> Unit,
+    ): View {
+        val ll = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(28))
+        }
+        if (back) {
+            ll.addView(text("‹  Back", 13f, MUTED).apply {
+                setPadding(0, 0, 0, dp(10))
+                setOnClickListener { (backTo ?: { showDashboard() })() }
+            })
+        }
+        ll.addView(text(title, 24f, TEXT, bold = true))
+        ll.addView(spacer(12))
+        ll.body()
+        return ScrollView(this).apply {
+            setBackgroundColor(BG)
+            isVerticalScrollBarEnabled = false
+            addView(ll)
+        }
+    }
+
+    private fun card(body: LinearLayout.() -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(CARD)
+            }
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            body()
+        }
+
+    private fun manrope(bold: Boolean): android.graphics.Typeface? =
+        ResourcesCompat.getFont(this, if (bold) R.font.manrope_bold else R.font.manrope_regular)
+
+    private fun text(s: CharSequence, size: Float, color: Int, bold: Boolean = false, mono: Boolean = false): TextView =
+        TextView(this).apply {
+            text = s
+            textSize = size
+            setTextColor(color)
+            typeface = if (mono) android.graphics.Typeface.MONOSPACE else manrope(bold)
+            setLineSpacing(0f, 1.2f)
+        }
+
+    private fun chip(label: String): View = TextView(this).apply {
+        text = label
+        textSize = 9f
+        setTextColor(ACCENT)
+        typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_bold)
+        setPadding(dp(10), dp(5), dp(10), dp(5))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(20).toFloat()
+            setColor(CARD)
+        }
+    }
+
+    private fun spacer(h: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dp(h))
+    }
+
+    private fun primary(label: String, icon: Int? = null, onClick: () -> Unit): View =
+        MaterialButton(this).apply {
+            text = label
+            textSize = 14f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
+            setTextColor(Color.parseColor("#151515"))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            cornerRadius = dp(26)
+            isAllCaps = false
+            if (icon != null) {
+                setIconResource(icon)
+                iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                iconPadding = dp(8)
+                iconTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#151515"))
+            }
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
+            )
+        }
+
+    private fun secondary(label: String, icon: Int? = null, onClick: () -> Unit): View =
+        MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = label
+            textSize = 13f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
+            setTextColor(TEXT)
+            isAllCaps = false
+            strokeWidth = dp(1)
+            strokeColor = android.content.res.ColorStateList.valueOf(BORDER)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.TRANSPARENT)
+            cornerRadius = dp(26)
+            if (icon != null) {
+                setIconResource(icon)
+                iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                iconPadding = dp(8)
+                iconTint = android.content.res.ColorStateList.valueOf(TEXT)
+            }
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
+            )
+        }
+
+    private fun rowBetween(a: View, b: View): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(a, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+    private fun LinearLayout.kv(k: String, v: String) {
+        addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(text(k, 12f, MUTED), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(text(v, 12f, TEXT, mono = true))
+            setPadding(0, dp(2), 0, dp(2))
+        })
+    }
+
+    private fun input(hint: String, password: Boolean = false, mono: Boolean = false): EditText =
+        EditText(this).apply {
+            this.hint = hint
+            setTextColor(TEXT)
+            setHintTextColor(MUTED)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(CARD)
+                setStroke(dp(1), BORDER)
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            textSize = 13f
+            if (mono) typeface = android.graphics.Typeface.MONOSPACE
+            if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+
+    private fun busy(message: String, work: () -> Unit) {
+        if (overlay != null) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#E60B0F14"))
+            addView(ProgressBar(this@MainActivity))
+            addView(TextView(this@MainActivity).apply {
+                text = message
+                setTextColor(TEXT)
+                textSize = 13f
+                setPadding(dp(24), dp(14), dp(24), 0)
+                gravity = Gravity.CENTER
+            })
+        }
+        overlay = box
+        container.addView(box, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        box.isClickable = true
+        io.execute {
+            try {
+                work()
+            } catch (t: Throwable) {
+                main.post {
+                    hideBusy()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Operation failed")
+                        .setMessage(humanError(t))
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun hideBusy() {
+        overlay?.let { container.removeView(it) }
+        overlay = null
+    }
+
+    private fun copy(s: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Zcash", s))
+        toast("Copied · clears in 60 s")
+        main.postDelayed({
+            val current = cm.primaryClip?.getItemAt(0)?.text?.toString()
+            if (current == s) {
+                cm.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+        }, 60_000)
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    /** Strip UniFFI's `vN=` error-variant prefix from display strings. */
+    private fun errText(t: Throwable): String {
+        val raw = t.message ?: t.toString()
+        return raw.replace(Regex("\\bv\\d+="), "").ifBlank { raw }
+    }
+
+    private fun dp(v: Int): Int = (resources.displayMetrics.density * v).toInt()
+
+    private fun zec(zat: Long): String {
+        val neg = zat < 0
+        val a = kotlin.math.abs(zat)
+        val s = String.format(Locale.US, "%.8f", a / 1e8).trimEnd('0').trimEnd('.')
+        return (if (neg) "-" else "") + s + " ZEC"
+    }
+
+    private fun qrBitmap(content: String): Bitmap? = try {
+        val size = 600
+        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        for (x in 0 until size) for (y in 0 until size) {
+            bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
+        }
+        bmp
+    } catch (_: Throwable) { null }
+
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+    companion object {
+        // Unstoppable design tokens (designkit dark palette)
+        private val BG = Color.parseColor("#151515")
+        private val CARD = Color.parseColor("#232323")
+        private val TEXT = Color.parseColor("#E8E8E8")
+        private val MUTED = Color.parseColor("#A8A8A8")
+        private val ACCENT = Color.parseColor("#D9A94E")
+        private val GREEN = Color.parseColor("#6FB98F")
+        private val WARN = Color.parseColor("#D9A94E")
+        private val DANGER = Color.parseColor("#C06A6A")
+        private val BORDER = Color.parseColor("#3A3A3A")
+        private val BONE = Color.parseColor("#E8E2D6")
+        private val INK = Color.parseColor("#151515")
+        private val HAIR = Color.parseColor("#2A2A2A")
+    }
+}
