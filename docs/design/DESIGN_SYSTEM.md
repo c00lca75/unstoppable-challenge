@@ -172,6 +172,21 @@ The Send form (`MainActivity.showSend`) starts the flow. It keeps the old checks
   A failing native call counts as an invalid address.
 - Coming back from the review (Edit, Back, a failed build) refills the form with what was typed.
 
+Receive and Invoice share three helpers in `MainActivity`: `qrTile` (the QR on a white tile with
+a quiet zone, so it scans on the dark theme), `amountField` (the Geist Mono amount with its ZEC
+unit, also used by Send) and `onEdit` (live checks on every keystroke).
+
+- Receive: QR, the whole unified address with strong ends and an inline Copy, Share as the
+  primary action, "Request an amount" (opens Invoice), a yellow testnet card and the raw Orchard
+  receiver in a muted card.
+- Invoice form: amount with live fiat, a note limited to 64 characters (the field stops there;
+  before, longer notes were cut silently), "Create invoice" disabled until the amount is valid.
+- Invoice: the amount in Geist Mono, an "Open · waiting for payment" or "Paid" chip, the note,
+  the QR, the ZIP-321 link in mono with an inline Copy, and Share. The caption says how "paid"
+  is decided: an incoming payment of at least the amount after the invoice was made. Opened
+  from History, Back returns to History; right after creating one, Back returns to the form
+  (system Back now matches the arrow).
+
 ## Screens as rendered
 
 Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi) from the real
@@ -185,6 +200,10 @@ Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi)
 |---|---|---|---|
 | ![Review](screenshots/review.png) | ![Refused](screenshots/review-refused.png) | ![Waiting](screenshots/progress-waiting.png) | ![Ready](screenshots/progress.png) |
 
+| Receive | Invoice |
+|---|---|
+| ![Receive](screenshots/receive.png) | ![Invoice](screenshots/invoice.png) |
+
 The Send shots ran the address and amount checks through the real Rust core
 (`libfrost_core_prototype.so` built for the host with `--features wallet`, loaded through JNA).
 
@@ -196,7 +215,8 @@ The Send shots ran the address and amount checks through the real Rust core
   design, so every screen picks it up. All-caps micro labels became sentence case, and text is
   never smaller than 12 sp. Home: balance in Geist Mono, whole address with strong ends,
   floating pill tab bar. Send form: sections with inline actions, live checks and a disabled
-  button that says why. Signer's and sender's review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
-- Not done: Receive, Invoice and onboarding keep
+  button that says why. Receive and Invoice: QR tile, whole address or link, inline Copy, Share.
+  Signer's and sender's review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
+- Not done: onboarding (welcome, create, distributed setup, restore), History and Settings keep
   their old layouts with the new styling; the light theme (`Theme.FrostWallet.Light`) is
   defined but not applied.

@@ -41,6 +41,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import io.frostun.wallet.ui.ReviewScreen
 import io.frostun.wallet.ui.SignerReviewMapping
+import io.frostun.wallet.ui.FrostFormat
 import io.frostun.wallet.ui.FrostUi
 import io.frostun.wallet.ui.ProgressScreen
 import io.frostun.wallet.ui.SigningStage
@@ -94,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     private var swipe: SwipeRefreshLayout? = null
     private var currentScreen = "welcome"
     private var lastSendAmount: Long = 0
+    private var invoiceBack: () -> Unit = { showHistory() }
     private var lastSendTo: String = ""
     private var lastSendMemo: String = ""
     private var rateKzt: Double = 0.0
@@ -159,7 +161,7 @@ class MainActivity : AppCompatActivity() {
                     currentScreen == "welcome" || currentScreen == "wallet" -> finish()
                     currentScreen == "review" -> showSend(restore = true)
                     currentScreen == "tx_detail" -> showHistory()
-                    currentScreen == "invoice_result" -> showInvoice()
+                    currentScreen == "invoice_result" -> invoiceBack()
                     currentScreen == "signer_review" -> confirmAbandonSignerRequest()
                     currentScreen == "sent" || currentScreen == "broadcast" || currentScreen == "progress" -> showDashboard()
                     currentScreen == "roles" -> showParticipants()
@@ -1052,28 +1054,93 @@ class MainActivity : AppCompatActivity() {
         currentScreen = "receive"
         val acc = store.account ?: return
         render(page(title = L.t("receive")) {
-            addView(text("Orchard-only unified address on testnet", 12f, MUTED))
-            addView(spacer(12))
-            addView(card {
-                val qr = qrBitmap(acc.unifiedAddress)
-                if (qr != null) {
-                    addView(ImageView(this@MainActivity).apply {
-                        setImageBitmap(qr)
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, dp(260),
-                        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-                        setPadding(0, dp(6), 0, dp(10))
-                    })
-                }
-                addView(text(acc.unifiedAddress, 12f, TEXT))
+            addView(text("Payments to this address go to the shared vault.", 14f, MUTED))
+            addView(spacer(20))
+            qrTile(acc.unifiedAddress, "QR code of the vault address")?.let { addView(it) }
+            addView(spacer(22))
+            addView(rowBetween(
+                sectionLabel("Unified address \u00b7 shielded"),
+                inlineAction(L.t("copy"), "Copy address") { copy(acc.unifiedAddress) },
+            ))
+            addView(spacer(8))
+            addView(FrostUi.addressText(this@MainActivity, acc.unifiedAddress))
+            addView(spacer(22))
+            addView(primary(L.t("share")) { shareText(acc.unifiedAddress) })
+            addView(spacer(10))
+            addView(secondary("Request an amount") { showInvoice() })
+            addView(spacer(20))
+            addView(noticeCard(R.drawable.fw_card_warning) {
+                addView(text(
+                    "Testnet only. Send tZEC from a faucet or another testnet wallet, then sync.",
+                    13f, TEXT,
+                ))
             })
-            addView(spacer(12))
-            addView(primary("Copy address") { copy(acc.unifiedAddress) })
-            addView(spacer(10))
-            addView(text("Raw Orchard receiver:\n${acc.orchardAddressHex}", 11f, MUTED, mono = true))
-            addView(spacer(10))
-            addView(text("Only testnet funds. Send tZEC from a faucet or another testnet wallet, then press Sync.", 11f, WARN))
+            if (acc.orchardAddressHex.isNotBlank()) {
+                addView(spacer(12))
+                addView(noticeCard(R.drawable.fw_card_muted) {
+                    addView(text("Raw Orchard receiver", 12f, MUTED))
+                    addView(spacer(4))
+                    addView(text(acc.orchardAddressHex, 12f, MUTED, mono = true))
+                })
+            }
         })
+    }
+
+    /** QR on a white tile with a quiet zone, so it scans on the dark theme. */
+    private fun qrTile(content: String, description: String): View? {
+        val qr = qrBitmap(content) ?: return null
+        return FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(20).toFloat()
+            }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            addView(ImageView(this@MainActivity).apply {
+                setImageBitmap(qr)
+                contentDescription = description
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, FrameLayout.LayoutParams(dp(236), dp(236)))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }
+    }
+
+    /** A padded card on one of the fw_card_* backgrounds. */
+    private fun noticeCard(background: Int, body: LinearLayout.() -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(background)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            body()
+        }
+
+    /** The big amount field: Geist Mono 30 sp with the ZEC unit, in one fw_field. */
+    private fun amountField(): Pair<EditText, View> {
+        val field = input("0", mono = true).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            textSize = 30f
+            contentDescription = "Amount in ZEC"
+            background = null
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.fw_field)
+            addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(text("ZEC", 18f, MUTED, mono = true).apply { setPadding(0, 0, dp(16), 0) })
+        }
+        return field to box
+    }
+
+    /** Calls [onChange] after every edit of any of [fields]. */
+    private fun onEdit(vararg fields: EditText, onChange: () -> Unit) {
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { onChange() }
+            override fun afterTextChanged(s: Editable?) {}
+        }
+        fields.forEach { it.addTextChangedListener(watcher) }
     }
 
     /**
@@ -1251,66 +1318,117 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showInvoiceQr(uri: String, amountZat: Long, memo: String, paid: Boolean) {
+        renderInvoice(uri, amountZat, memo, paid, back = { showHistory() })
+    }
+
+    /** One invoice: amount, state, QR and the ZIP-321 link. [back] also serves system Back. */
+    private fun renderInvoice(uri: String, amountZat: Long, memo: String, paid: Boolean, back: () -> Unit) {
         currentScreen = "invoice_result"
-        render(page(title = L.t("invoice"), backTo = { showHistory() }) {
-            addView(card {
-                addView(text(zec(amountZat), 30f, TEXT, bold = true))
-                if (memo.isNotEmpty()) addView(text(memo, 13f, MUTED))
-                addView(spacer(6))
-                addView(text(
-                    if (paid) L.t("confirmed") else L.t("open"),
-                    11f, if (paid) GREEN else WARN, bold = true,
-                ))
-                addView(spacer(10))
-                val qr = qrBitmap(uri)
-                if (qr != null) {
-                    addView(ImageView(this@MainActivity).apply {
-                        setImageBitmap(qr)
-                        contentDescription = "Invoice QR code"
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, dp(260),
-                        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-                        setPadding(0, dp(6), 0, dp(10))
-                    })
-                } else {
-                    addView(text("QR too dense — share the link instead", 11f, WARN))
-                }
-                addView(text(uri, 11f, TEXT, mono = true))
-            })
-            addView(spacer(12))
-            addView(bonePrimary(L.t("share")) { shareText(uri) })
-            addView(spacer(8))
-            addView(secondary(L.t("copy")) { copy(uri) })
+        invoiceBack = back
+        render(page(title = L.t("invoice"), backTo = back) {
+            addView(FrostUi.amount(this@MainActivity, amountZat, sizeSp = 40f).apply { setTextColor(TEXT) })
+            fiatText(amountZat)?.let { addView(text(it, 13f, MUTED, mono = true)) }
             addView(spacer(10))
-            addView(text("Saved to Invoices · see History", 10f, MUTED))
+            addView(TextView(this@MainActivity).apply {
+                text = if (paid) "Paid" else "Open \u00b7 waiting for payment"
+                textSize = 12f
+                typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_medium)
+                setTextColor(if (paid) GREEN else WARN)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setBackgroundResource(R.drawable.fw_chip)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+            })
+            if (memo.isNotEmpty()) {
+                addView(spacer(12))
+                addView(text(memo, 15f, TEXT))
+            }
+            addView(spacer(20))
+            val tile = qrTile(uri, "Invoice QR code")
+            if (tile != null) {
+                addView(tile)
+            } else {
+                addView(text("This link is too long for a QR code. Share it instead.", 13f, WARN))
+            }
+            addView(spacer(20))
+            addView(rowBetween(
+                sectionLabel("Payment link \u00b7 ZIP-321"),
+                inlineAction(L.t("copy"), "Copy payment link") { copy(uri) },
+            ))
+            addView(spacer(6))
+            addView(text(FrostFormat.breakable(uri, 8), 12f, MUTED, mono = true))
+            addView(spacer(20))
+            addView(primary(L.t("share")) { shareText(uri) })
+            addView(spacer(12))
+            addView(text(
+                "Saved under Invoices in History. It is marked paid when an incoming payment of at " +
+                    "least this amount arrives after the invoice was made.",
+                12f, MUTED,
+            ))
         })
     }
 
     private fun showInvoice() {
         currentScreen = "invoice"
         val acc = store.account ?: return
-        val amount = input("Amount in ZEC", mono = true).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val (amount, amountBox) = amountField()
+        val memo = input("Order number or note (optional)").apply {
+            filters = arrayOf(android.text.InputFilter.LengthFilter(INVOICE_MEMO_MAX_CHARS))
         }
-        val memo = input("Memo / order #")
+        val fiatLine = text("", 13f, MUTED, mono = true)
+        val memoCount = text("0 / $INVOICE_MEMO_MAX_CHARS", 12f, MUTED, mono = true)
+        val reasonLine = text("", 13f, MUTED).apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        var create: View? = null
+        fun parsedZat(): Long? = try { parseZecInput(amount.text.toString()).toLong() } catch (_: Throwable) { null }
+        fun blockedReason(): String? {
+            val zat = parsedZat()
+            return when {
+                amount.text.isNullOrBlank() || zat == null -> "Enter the amount to request"
+                zat <= 0 -> "The amount must be more than zero"
+                else -> null
+            }
+        }
+        val update: () -> Unit = {
+            val zat = parsedZat()
+            fiatLine.text = (if (zat != null && zat > 0) fiatText(zat) else null) ?: ""
+            fiatLine.visibility = if (fiatLine.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+            memoCount.text = "${memo.text.length} / $INVOICE_MEMO_MAX_CHARS"
+            val reason = blockedReason()
+            reasonLine.text = reason ?: ""
+            reasonLine.visibility = if (reason == null) View.GONE else View.VISIBLE
+            create?.isEnabled = reason == null
+        }
+        onEdit(amount, memo, onChange = update)
         render(page(title = L.t("invoice"), backTo = { showDashboard() }) {
             addView(text(
-                "ZIP-321 invoice: the customer scans the QR and pays the shared vault directly. The memo carries the order number.",
-                12f, MUTED,
+                "A ZIP-321 payment request. The payer scans the QR and pays the shared vault; " +
+                    "the note travels in the encrypted memo.",
+                14f, MUTED,
             ))
-            addView(spacer(14))
-            addView(amount)
+            addView(spacer(20))
+            addView(sectionLabel("Amount"))
+            addView(spacer(8))
+            addView(amountBox)
+            addView(spacer(6))
+            addView(fiatLine)
+            addView(spacer(18))
+            addView(rowBetween(sectionLabel("Note"), memoCount))
             addView(spacer(8))
             addView(memo)
-            addView(spacer(10))
-            val zat = try { parseZecInput(amount.text.toString()) } catch (_: Throwable) { 0uL }
-            val tg = if (zat > 0uL) fiatText(zat.toLong()) else null
-            if (tg != null) addView(text(tg, 12f, MUTED, mono = true))
-            addView(spacer(14))
-            addView(bonePrimary(L.t("create_invoice")) {
+            addView(spacer(22))
+            addView(reasonLine)
+            addView(spacer(8))
+            create = primary(L.t("create_invoice")) {
+                if (blockedReason() != null) { update(); return@primary }
                 buildInvoice(acc, amount.text.toString(), memo.text.toString())
-            })
+            }
+            addView(create)
         })
+        update()
     }
 
     private fun buildInvoice(acc: VaultAccount, amountText: String, memoText: String) {
@@ -1318,10 +1436,8 @@ class MainActivity : AppCompatActivity() {
             toast("Enter a valid amount"); return
         }
         if (zat == 0uL) { toast("Amount must be greater than zero"); return }
-        val amountZec = String.format(java.util.Locale.US, "%.8f", zat.toDouble() / 1e8)
-            .trimEnd('0').trimEnd('.')
-        val params = mutableListOf("amount=$amountZec")
-        val memo = memoText.trim().take(64)
+        val params = mutableListOf("amount=${zecInput(zat.toLong())}")
+        val memo = memoText.trim().take(INVOICE_MEMO_MAX_CHARS)
         if (memo.isNotEmpty()) {
             val b64 = Base64.encodeToString(
                 memo.toByteArray(Charsets.UTF_8),
@@ -1330,41 +1446,8 @@ class MainActivity : AppCompatActivity() {
             params.add("memo=$b64")
         }
         val uri = "zcash:${acc.unifiedAddress}?" + params.joinToString("&")
-        currentScreen = "invoice_result"
         saveInvoice(zat.toLong(), memo, uri, status?.chainTip?.toLong() ?: 0L)
-        render(page(title = L.t("invoice"), backTo = { showHistory() }) {
-            addView(card {
-                addView(text(zec(zat.toLong()), 30f, TEXT, bold = true))
-                if (memo.isNotEmpty()) addView(text(memo, 13f, MUTED))
-                addView(spacer(4))
-                addView(text(
-                    L.t("open") + " · " + L.t("testnet"),
-                    10f, WARN, bold = true,
-                ))
-                addView(spacer(10))
-                val qr = qrBitmap(uri)
-                if (qr != null) {
-                    addView(ImageView(this@MainActivity).apply {
-                        setImageBitmap(qr)
-                        contentDescription = "Invoice QR code"
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, dp(260),
-                        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-                        setPadding(0, dp(6), 0, dp(10))
-                    })
-                } else {
-                    addView(text("QR too dense — share the link instead", 11f, WARN))
-                }
-                addView(text(uri, 11f, TEXT, mono = true))
-            })
-            addView(spacer(12))
-            val tg = fiatText(zat.toLong())
-            if (tg != null) addView(text(tg, 12f, MUTED, mono = true))
-            addView(spacer(12))
-            addView(bonePrimary(L.t("share")) { shareText(uri) })
-            addView(spacer(8))
-            addView(secondary(L.t("copy")) { copy(uri) })
-        })
+        renderInvoice(uri, zat.toLong(), memo, paid = false, back = { showInvoice() })
     }
 
     /** Small text action on the right of a section label ("Paste", "Max"). */
@@ -1383,11 +1466,7 @@ class MainActivity : AppCompatActivity() {
     private fun showSend(restore: Boolean = false) {
         val acc = store.account
         val addr = input("Recipient testnet address", mono = true)
-        val amount = input("0", mono = true).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            textSize = 30f
-            contentDescription = "Amount in ZEC"
-        }
+        val (amount, amountBox) = amountField()
         val memo = input(L.t("memo") + " (optional)").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 2
@@ -1459,14 +1538,7 @@ class MainActivity : AppCompatActivity() {
             reasonLine.visibility = if (reason == null) View.GONE else View.VISIBLE
             reviewButton?.isEnabled = reason == null
         }
-        val watcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { update() }
-            override fun afterTextChanged(s: Editable?) {}
-        }
-        addr.addTextChangedListener(watcher)
-        amount.addTextChangedListener(watcher)
-        memo.addTextChangedListener(watcher)
+        onEdit(addr, amount, memo, onChange = update)
         if (restore && lastSendTo.isNotEmpty()) {
             addr.setText(lastSendTo)
             if (lastSendAmount > 0) amount.setText(zecInput(lastSendAmount))
@@ -1506,14 +1578,7 @@ class MainActivity : AppCompatActivity() {
                     amount.setText(zecInput(max))
                 },
             ))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(R.drawable.fw_field)
-                amount.background = null
-                addView(amount, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(text("ZEC", 18f, MUTED, mono = true).apply { setPadding(0, 0, dp(16), 0) })
-            })
+            addView(amountBox)
             addView(spacer(6))
             val st = status
             addView(text(
@@ -1534,10 +1599,7 @@ class MainActivity : AppCompatActivity() {
             if (acc != null) {
                 val local = Roles.signerIds(acc.participants, acc.participantRoles, store.localShareIds()).size
                 addView(spacer(18))
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setBackgroundResource(R.drawable.fw_card_muted)
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                addView(noticeCard(R.drawable.fw_card_muted) {
                     addView(text(
                         "Needs ${acc.threshold} of ${acc.participants.size} signatures. " +
                             when {
@@ -4521,6 +4583,8 @@ class MainActivity : AppCompatActivity() {
         const val MEMO_MAX_BYTES = 512
         /** Fee assumed before the proposal exists; the review shows the real one. */
         const val SEND_FEE_ESTIMATE_ZAT = 10_000L
+        /** Invoice notes are kept short so the ZIP-321 link still fits a QR code. */
+        const val INVOICE_MEMO_MAX_CHARS = 64
     }
 
     // Design tokens: fw_* colours (res/values/colors.xml, docs/design/DESIGN_SYSTEM.md).
