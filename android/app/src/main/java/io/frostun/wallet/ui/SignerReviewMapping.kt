@@ -16,9 +16,14 @@ import io.frostun.wallet.SignerTxViewData
  */
 object SignerReviewMapping {
 
+    /**
+     * [request] is null for a payment built on this phone; then
+     * [proposalSighashHex] must be the proposal's sighash, and a mismatch with
+     * the inspected one is a refusal (the same rule as the signing gate).
+     */
     fun model(
         view: SignerTxViewData,
-        request: SignRequestData,
+        request: SignRequestData?,
         decision: ReviewDecision,
         extraRefusals: List<String>,
         expectedAkHex: String,
@@ -27,7 +32,10 @@ object SignerReviewMapping {
         participants: Int,
         requesterRole: String?,
         deviceFingerprint: String?,
+        proposalSighashHex: String? = null,
     ): ReviewModel {
+        val sighashMatchesProposal = proposalSighashHex != null && view.sighashHex.isNotBlank() &&
+            view.sighashHex.equals(proposalSighashHex, ignoreCase = true)
         val selfSend = vaultAddress.isNotBlank() && view.recipient.equals(vaultAddress, ignoreCase = true)
         val change = if (vaultAddress.isBlank() || selfSend) emptyList()
         else view.outputs.filter { it.contains(vaultAddress, ignoreCase = true) }
@@ -41,30 +49,36 @@ object SignerReviewMapping {
                 listOf("This vault's threshold ($threshold of $participants) is not one this phone can sign for.")
             } else {
                 emptyList()
+            }) +
+            (if (request == null && !sighashMatchesProposal) {
+                listOf("The inspected sighash does not match the proposal.")
+            } else {
+                emptyList()
             })
         val checks = mutableListOf<String>()
         if (refusals.isEmpty()) {
             if (expectedAkHex.isNotBlank()) checks += "Spends only from this vault's key"
             checks += "Built for ${view.network.ifBlank { "an unreported network" }}"
             if (view.outputs.isNotEmpty() && view.unknownOutputs.isEmpty()) checks += "Every output decoded on this phone"
-            if (decision.intentMatchesRequest && request.intentHashHex.isNotBlank()) checks += "Intent hash matches the request"
+            if (request != null && decision.intentMatchesRequest && request.intentHashHex.isNotBlank()) checks += "Intent hash matches the request"
+            if (request == null && sighashMatchesProposal) checks += "Signed message equals this proposal"
             if (decision.changeDetected) checks += "Change returns to this vault's address"
             checks += "Amount and fee computed here from the transaction"
         }
 
-        val requester = if (request.initiator > 0) {
-            "participant %02d".format(request.initiator) + (requesterRole?.let { " \u00b7 $it" } ?: "")
-        } else {
-            "an unnamed participant"
+        val requester = when {
+            request == null -> null
+            request.initiator > 0 -> "participant %02d".format(request.initiator) + (requesterRole?.let { " \u00b7 $it" } ?: "")
+            else -> "an unnamed participant"
         }
 
         val technical = buildList {
-            add("Request" to ReviewPolicy.shortHex(request.requestId))
-            if (request.sessionId.isNotBlank()) add("Session" to ReviewPolicy.shortHex(request.sessionId))
+            if (request != null) add("Request" to ReviewPolicy.shortHex(request.requestId))
+            if (request != null && request.sessionId.isNotBlank()) add("Session" to ReviewPolicy.shortHex(request.sessionId))
             add("Vault key (ak)" to ReviewPolicy.shortHex(view.vaultAkHex.ifBlank { "not reported" }))
             add("Intent" to ReviewPolicy.shortHex(view.intentHashHex.ifBlank { "not reported" }))
             add("Sighash" to ReviewPolicy.shortHex(view.sighashHex.ifBlank { "not reported" }))
-            if (request.threshold > 0) add("Request threshold" to request.threshold.toString())
+            if (request != null && request.threshold > 0) add("Request threshold" to request.threshold.toString())
             deviceFingerprint?.let { add("This device" to it) }
         }
 

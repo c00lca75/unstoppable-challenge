@@ -33,12 +33,17 @@ object ReviewScreen {
         onReject: () -> Unit,
         onApprove: () -> Unit,
         footnote: String? = null,
+        title: String = "Review payment",
+        approveLabel: String? = "Approve and sign",
+        rejectLabel: String = "Reject",
+        refusedLabel: String = "Reject request",
+        notice: String? = null,
     ): View {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(FrostUi.color(ctx, R.color.fw_bg))
         }
-        root.addView(header(ctx, m, onBack), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(header(ctx, m, title, onBack), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val content = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -74,6 +79,7 @@ object ReviewScreen {
         val details = FrostUi.card(ctx)
         details.addView(FrostUi.detailRow(ctx, "Network", m.network))
         details.addView(FrostUi.detailRow(ctx, "Fee", FrostFormat.zec(m.feeZat) + " ZEC"))
+        details.addView(FrostUi.detailRow(ctx, "Total from the vault", m.totalLabel))
         details.addView(FrostUi.detailRow(ctx, "Change to vault", m.changeLabel))
         details.addView(FrostUi.detailRow(ctx, "Pool", m.pool))
         details.addView(FrostUi.detailRow(ctx, "Spends", m.spendsLabel))
@@ -90,6 +96,13 @@ object ReviewScreen {
             })
             for (w in m.warnings) warn.addView(FrostUi.body(ctx, w).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) }, lp(ctx, top = 5f))
             content.addView(warn, lp(ctx, top = 10f))
+        }
+
+        // What this phone can do about it (e.g. "the other signers are on their phones").
+        if (notice != null) {
+            val n = FrostUi.card(ctx, FrostUi.CardStyle.MUTED)
+            n.addView(FrostUi.body(ctx, notice).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) })
+            content.addView(n, lp(ctx, top = 10f))
         }
 
         // Checks or refusal
@@ -137,11 +150,12 @@ object ReviewScreen {
 
         if (footnote != null) content.addView(FrostUi.caption(ctx, footnote), lp(ctx, top = 14f))
 
-        root.addView(bottomBar(ctx, m, onReject, onApprove), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(bottomBar(ctx, m, onReject, onApprove, approveLabel, rejectLabel, refusedLabel),
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         return root
     }
 
-    private fun header(ctx: Context, m: ReviewModel, onBack: () -> Unit): View = LinearLayout(ctx).apply {
+    private fun header(ctx: Context, m: ReviewModel, title: String, onBack: () -> Unit): View = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(FrostUi.dp(ctx, 8f), FrostUi.dp(ctx, 12f), FrostUi.dp(ctx, 16f), FrostUi.dp(ctx, 6f))
@@ -154,25 +168,41 @@ object ReviewScreen {
             setOnClickListener { onBack() }
         }
         addView(back, LinearLayout.LayoutParams(FrostUi.dp(ctx, 44f), FrostUi.dp(ctx, 44f)))
-        addView(FrostUi.body(ctx, "Review payment").apply {
+        addView(FrostUi.body(ctx, title).apply {
             typeface = FrostUi.sansSemibold(ctx)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         addView(FrostUi.chip(ctx, m.signatureLabel, mono = true))
     }
 
-    private fun bottomBar(ctx: Context, m: ReviewModel, onReject: () -> Unit, onApprove: () -> Unit): View =
+    /**
+     * Approve only when the model allows it and there is an approve action;
+     * otherwise a single button that leaves ([refusedLabel] when refused,
+     * [rejectLabel] when this phone simply cannot act).
+     */
+    private fun bottomBar(
+        ctx: Context,
+        m: ReviewModel,
+        onReject: () -> Unit,
+        onApprove: () -> Unit,
+        approveLabel: String?,
+        rejectLabel: String,
+        refusedLabel: String,
+    ): View =
         LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             val p = FrostUi.dp(ctx, 16f)
             setPadding(p, FrostUi.dp(ctx, 12f), p, FrostUi.dp(ctx, 20f))
             background = GradientDrawable().apply { setColor(FrostUi.color(ctx, R.color.fw_bg)) }
-            if (m.canApprove) {
-                addView(FrostUi.secondaryButton(ctx, "Reject") { onReject() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(FrostUi.primaryButton(ctx, "Approve and sign") { onApprove() },
-                    LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f).apply { marginStart = FrostUi.dp(ctx, 10f) })
-            } else {
-                addView(FrostUi.primaryButton(ctx, "Reject request") { onReject() },
+            when {
+                m.canApprove && approveLabel != null -> {
+                    addView(FrostUi.secondaryButton(ctx, rejectLabel) { onReject() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(FrostUi.primaryButton(ctx, approveLabel) { onApprove() },
+                        LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f).apply { marginStart = FrostUi.dp(ctx, 10f) })
+                }
+                m.canApprove -> addView(FrostUi.secondaryButton(ctx, rejectLabel) { onReject() },
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                else -> addView(FrostUi.primaryButton(ctx, refusedLabel) { onReject() },
                     LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
         }

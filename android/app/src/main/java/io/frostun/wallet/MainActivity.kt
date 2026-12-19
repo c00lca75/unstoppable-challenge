@@ -1490,152 +1490,126 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    /**
+     * The sender's review of a payment built on this phone. The screen shows
+     * the PCZT as decoded here, not the form that was typed; signing still
+     * passes [inspectedProposalOrRefuse] again before any share is used.
+     */
     private fun showReview(prop: PcztProposal) {
         currentScreen = "review"
         val acc = store.account
-        val fee = prop.feeZat.toLong()
-        val participants = acc?.participants ?: emptyList()
-        val roles = acc?.participantRoles ?: emptyMap()
-        val localIds = store.localShareIds()
-        val localSigners = Roles.signerIds(participants, roles, localIds)
-        val localAuditors = Roles.auditorIds(participants, roles, localIds)
-        val threshold = acc?.threshold ?: 2
-        val inspectionBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        render(page(title = "Review", backTo = { showSend() }) {
-            addView(card {
-                addView(text("TO", 10f, MUTED, bold = true))
-                addView(text(lastSendTo.chunked(4).joinToString(" "), 11f, TEXT, mono = true).apply {
-                    setOnClickListener { copy(lastSendTo) }
-                })
-                addView(text(L.t("tap_copy"), 9f, MUTED))
-                addView(spacer(8))
-                if (lastSendMemo.isNotEmpty()) kv(L.t("memo"), lastSendMemo)
-                kv("Amount", zec(lastSendAmount))
-                kv("Network fee", zec(fee))
-                kv("Total", zec(lastSendAmount + fee))
-                kv("Signers", "$threshold of ${participants.size}")
-            })
-            addView(spacer(14))
-            addView(sectionLabel("Signer inspection"))
-            addView(spacer(6))
-            addView(inspectionBox)
-            addView(spacer(12))
-            var detailsOpen = false
-            val details = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                visibility = View.GONE
-                setPadding(0, dp(8), 0, 0)
-            }
-            details.addView(text("Shielded spends: ${prop.spends.size}", 11f, MUTED))
-            details.addView(text("Sighash: ${prop.sighashHex}", 10f, MUTED, mono = true))
-            addView(secondary("Technical details") {
-                detailsOpen = !detailsOpen
-                details.visibility = if (detailsOpen) View.VISIBLE else View.GONE
-            })
-            addView(details)
-            addView(spacer(14))
-            when {
-                localSigners.size >= threshold ->
-                    addView(primary("Sign with FROST · $threshold of ${participants.size}") {
-                        signProposal(prop, localSigners.take(threshold))
-                    })
-
-                localSigners.isEmpty() && localAuditors.isNotEmpty() -> {
-                    addView(text(
-                        "This device holds only auditor share(s): " +
-                            "${localAuditors.joinToString(", ")}. Auditor shares are view-only " +
-                            "in this app and cannot sign.",
-                        12f, WARN,
-                    ))
-                    addView(spacer(10))
-                    addView(secondary("Roles & policy") { showRoles() })
-                }
-
-                acc?.distributed == true && localSigners.isNotEmpty() -> {
-                    addView(text(
-                        "The second signer is on another device. Start the signer screen there, " +
-                            "then continue here.",
-                        12f, WARN,
-                    ))
-                    addView(spacer(10))
-                    addView(secondary("Sign distributed (2-of-3)") { askDistributedPass(prop) })
-                }
-
-                else -> addView(text(
-                    "A signing share from another participant is required to reach $threshold signers.",
-                    12f, WARN,
-                ))
-            }
-            addView(spacer(12))
-            addView(text("Roles are application policy. " + Roles.DISCLAIMER, 10f, MUTED))
-        })
-
         val akHex = acc?.fvkHex?.take(64) ?: ""
+        if (akHex.isEmpty()) {
+            renderOwnReviewUnavailable("This phone has no vault key to inspect the payment with.")
+            return
+        }
+        render(page(title = "Review payment", backTo = { showSend() }) {
+            addView(text("Reading the transaction on this phone\u2026", 15f, MUTED))
+        })
         val address = vaultAddressForInspection(acc)
-        if (akHex.isEmpty()) return
         io.execute {
+            var error: String? = null
             val inspected = try {
                 SecurityBridge.inspect(prop.pczt, akHex, address)
             } catch (t: Throwable) {
+                error = errText(t)
                 null
             }
             main.post {
-                if (currentScreen == "review" && pendingProposal === prop) {
-                    renderLocalInspection(inspectionBox, inspected, prop)
+                if (currentScreen != "review" || pendingProposal !== prop) return@post
+                if (inspected == null) {
+                    renderOwnReviewUnavailable(error ?: "The inspector returned nothing.")
+                } else {
+                    renderOwnReview(prop, inspected)
                 }
             }
         }
     }
 
-    /**
-     * Local (self-built) proposal: show what the signer inspection sees and
-     * cross-check the sighash. This view is informational; the hard refusal is
-     * enforced again inside [signProposal] and by Rust.
-     */
-    private fun renderLocalInspection(
-        box: LinearLayout,
-        view: SignerTxViewData?,
-        prop: PcztProposal,
-    ) {
-        box.removeAllViews()
-        if (view == null) {
-            box.addView(text(
-                "Signer inspection is unavailable in this build (Rust bindings not " +
-                    "regenerated). Signing is disabled: this device will not use a share " +
-                    "for a transaction it cannot display.",
-                11f, WARN,
-            ))
-            return
+    private fun renderOwnReview(prop: PcztProposal, view: SignerTxViewData) {
+        val acc = store.account ?: return showWelcome()
+        val participants = acc.participants
+        val roles = acc.participantRoles
+        val localIds = store.localShareIds()
+        val localSigners = Roles.signerIds(participants, roles, localIds)
+        val localAuditors = Roles.auditorIds(participants, roles, localIds)
+        val threshold = acc.threshold
+        val ak = acc.fvkHex.take(64)
+        val address = vaultAddressForInspection(acc)
+        val decision = ReviewPolicy.evaluate(view, ak, address)
+        val extra = mutableListOf<String>()
+        if (view.amountZat != lastSendAmount) {
+            extra += "The transaction pays ${zec(view.amountZat)}, not the ${zec(lastSendAmount)} you entered."
         }
-        val acc = store.account
-        val decision = ReviewPolicy.evaluate(
+        val model = SignerReviewMapping.model(
             view = view,
-            expectedAkHex = acc?.fvkHex?.take(64) ?: "",
-            vaultAddress = vaultAddressForInspection(acc),
+            request = null,
+            decision = decision,
+            extraRefusals = extra,
+            expectedAkHex = ak,
+            vaultAddress = address,
+            threshold = threshold,
+            participants = participants.size,
+            requesterRole = null,
+            deviceFingerprint = DeviceIdentity.current()?.let { IdentityDisplay.short(it.fingerprint) },
+            proposalSighashHex = prop.sighashHex,
         )
-        val sighashMismatch = view.sighashHex.isNotBlank() &&
-            !view.sighashHex.equals(prop.sighashHex, ignoreCase = true)
+        val canApprove = decision.canApprove && extra.isEmpty() && model.canApprove
 
-        box.addView(text("Parsed locally from the PCZT", 11f, GREEN))
-        box.addView(spacer(4))
-        box.addView(text("Network: ${view.network.ifBlank { "not reported" }}", 11f, TEXT))
-        box.addView(text("Recipient: ${view.recipient.ifBlank { "not reported" }}", 11f, TEXT, mono = true))
-        box.addView(text("Amount: ${ReviewPolicy.zec(view.amountZat)}", 11f, TEXT))
-        box.addView(text("Fee: ${ReviewPolicy.zec(view.feeZat)}", 11f, TEXT))
-        if (view.memo.isNotBlank()) box.addView(text("Memo: ${view.memo}", 11f, TEXT))
-        box.addView(text("Outputs: ${view.outputs.size} · spends: ${view.spends}", 11f, MUTED))
-        if (decision.changeDetected) box.addView(text("Change output identified as the vault address.", 11f, MUTED))
-        if (view.unknownOutputs.isNotEmpty()) {
-            box.addView(text("Unknown outputs: ${view.unknownOutputs.size}. Signing will be refused.", 11f, DANGER))
+        var approveLabel: String? = null
+        var onApprove: () -> Unit = {}
+        val notice: String?
+        when {
+            localSigners.size >= threshold -> {
+                approveLabel = "Sign \u00b7 $threshold of ${participants.size}"
+                onApprove = { signProposal(prop, localSigners.take(threshold)) }
+                notice = deviceShareWarning()
+            }
+            localSigners.isEmpty() && localAuditors.isNotEmpty() -> notice =
+                "This phone holds only auditor share(s) ${localAuditors.joinToString(", ")}. " +
+                    "Auditor shares are view-only in this app and cannot sign."
+            acc.distributed && localSigners.isNotEmpty() -> {
+                approveLabel = "Ask co-signers"
+                onApprove = { askDistributedPass(prop) }
+                notice = "The other signers are on their own phones. Open Signing there first: " +
+                    "each phone decodes this payment and approves or rejects it."
+            }
+            else -> notice = "A signing share from another participant is needed to reach $threshold signers."
         }
-        if (sighashMismatch) {
-            box.addView(text("Sighash mismatch: the PCZT changed after the proposal. Signing will be refused.", 11f, DANGER))
-        }
-        decision.warnings.forEach { warning ->
-            box.addView(spacer(4))
-            box.addView(text(warning, 10f, WARN))
-        }
+
+        render(ReviewScreen.build(
+            this,
+            if (canApprove) model else model.copy(refusals = model.refusals.ifEmpty { listOf("The payment is incomplete.") }),
+            onBack = { showSend() },
+            onReject = { showSend() },
+            onApprove = { if (canApprove) onApprove() },
+            footnote = ReviewPolicy.IRREVERSIBLE_WARNING + "\n\nRoles are application policy. " + Roles.DISCLAIMER,
+            approveLabel = approveLabel,
+            rejectLabel = "Edit",
+            refusedLabel = "Back to edit",
+            notice = notice,
+        ))
+    }
+
+    private fun renderOwnReviewUnavailable(reason: String) {
+        render(page(title = "Review payment", backTo = { showSend() }) {
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.fw_card_danger)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                addView(text("This phone will not sign", 15f, DANGER, bold = true))
+                addView(spacer(6))
+                addView(text(
+                    "The payment could not be decoded here, so this phone cannot show what it " +
+                        "would sign. Signing is disabled.",
+                    13f, TEXT,
+                ))
+                addView(spacer(6))
+                addView(text(reason, 12f, DANGER, mono = true))
+            })
+            addView(spacer(14))
+            addView(primary("Back to edit") { showSend() })
+        })
     }
 
     private fun showError(title: String, t: Throwable, retry: (() -> Unit)? = null) {

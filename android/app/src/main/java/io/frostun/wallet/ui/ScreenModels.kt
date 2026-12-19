@@ -63,6 +63,9 @@ data class ReviewModel(
 
     val spendsLabel: String get() = if (spendCount == 1) "1 note" else "$spendCount notes"
 
+    /** What leaves the vault: amount plus fee. */
+    val totalLabel: String get() = FrostFormat.zec(amountZat + feeZat) + " ZEC"
+
     val changeLabel: String
         get() = when {
             changeOutputs == 0 -> "none"

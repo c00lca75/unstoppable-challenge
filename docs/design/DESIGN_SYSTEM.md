@@ -131,6 +131,13 @@ render(ReviewScreen.build(this, model, onBack, onReject = { promptReject(ctx) },
   never inside the strong first and last 6. The drawn text carries zero-width break points, so
   it is not selectable; copying goes through explicit Copy actions that use the original string.
 
+The sender's own review (`MainActivity.renderOwnReview`) uses the same screen and mapping
+with `request = null`: "Built on this phone", the actions "Edit" and "Sign · 2 of 3" (all
+shares here) or "Ask co-signers" (distributed), and a notice card that says who signs next.
+Two sender-side refusals are added: the inspected sighash must equal the proposal's (the same
+rule as `inspectedProposalOrRefuse`, which still runs before signing), and the inspected amount
+must equal the amount that was typed.
+
 The sender's payment progress is wired in `MainActivity.showProgress`. Local and distributed
 signing, proving and broadcast render `ProgressScreen` instead of full-screen spinners and the
 old "Ready to send" / "Sent" pages:
@@ -154,9 +161,9 @@ steps. Covered by `ScreenModelsTest` and `SignerReviewMappingTest`.
 Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi) from the real
 `MainActivity` and screen builders with a seeded test vault, not captured on a phone.
 
-| Home | Review | Review, refused | Waiting for signers | Ready to broadcast | Welcome |
+| Home | Sender's review | Signer's review | Signer, refused | Waiting for signers | Ready to broadcast |
 |---|---|---|---|---|---|
-| ![Home](screenshots/home.png) | ![Review](screenshots/review.png) | ![Refused](screenshots/review-refused.png) | ![Waiting](screenshots/progress-waiting.png) | ![Ready](screenshots/progress.png) | ![Welcome](screenshots/welcome.png) |
+| ![Home](screenshots/home.png) | ![Own](screenshots/review-own.png) | ![Review](screenshots/review.png) | ![Refused](screenshots/review-refused.png) | ![Waiting](screenshots/progress-waiting.png) | ![Ready](screenshots/progress.png) |
 
 ## Porting status
 
@@ -165,7 +172,7 @@ Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi)
   `primary`, `secondary`, `input`, `chip`, `sectionLabel`, tab bar, busy overlay) follow the
   design, so every screen picks it up. All-caps micro labels became sentence case, and text is
   never smaller than 12 sp. Home: balance in Geist Mono, whole address with strong ends,
-  floating pill tab bar. Signer review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
-- Not done: the sender's own review before signing, Send, Receive, Invoice and onboarding keep
+  floating pill tab bar. Signer's and sender's review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
+- Not done: Send, Receive, Invoice and onboarding keep
   their old layouts with the new styling; the light theme (`Theme.FrostWallet.Light`) is
   defined but not applied.

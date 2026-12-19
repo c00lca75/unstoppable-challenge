@@ -103,6 +103,29 @@ class SignerReviewMappingTest {
         assertEquals(listOf(unknown), map(view(unknown = listOf(unknown))).unknownOutputs)
     }
 
+    private fun own(v: SignerTxViewData, proposalSighash: String?) = SignerReviewMapping.model(
+        view = v, request = null, decision = ReviewPolicy.evaluate(v, ak, vault),
+        extraRefusals = emptyList(), expectedAkHex = ak, vaultAddress = vault,
+        threshold = 2, participants = 3, requesterRole = null, deviceFingerprint = null,
+        proposalSighashHex = proposalSighash,
+    )
+
+    @Test
+    fun ownPaymentNeedsTheProposalSighash() {
+        val ok = own(view(), "e".repeat(64))
+        assertTrue(ok.canApprove)
+        assertNull(ok.requester)
+        assertTrue(ok.checks.contains("Signed message equals this proposal"))
+        assertFalse(ok.checks.contains("Intent hash matches the request"))
+        assertFalse(ok.technical.any { it.first == "Request" })
+        assertEquals("1.2501 ZEC", ok.totalLabel)
+
+        val changed = own(view(), "f".repeat(64))
+        assertFalse(changed.canApprove)
+        assertTrue(changed.refusals.contains("The inspected sighash does not match the proposal."))
+        assertFalse(own(view(), null).canApprove)
+    }
+
     @Test
     fun helpers() {
         assertEquals(10_000L, SignerReviewMapping.valueOf("pool=orchard, valueZat=10000"))

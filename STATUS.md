@@ -57,9 +57,9 @@ Legend: **VERIFIED** — executed and observed; **PARTIAL** — built or partly 
 | `aapt2 link` of `res/` against Material 1.12 / AppCompat 1.7 | VERIFIED |
 | `FrostUi.kt`, `FrostFormat.kt` compiled against Android 14 + androidx.core | VERIFIED (kotlinc, no Gradle/SDK here) |
 | `FrostFormatTest` (8 JVM tests) | VERIFIED — 8 passed |
-| `MainActivity` moved to the new components | DONE for tokens, fonts, shared helpers, home, the signer review (`ReviewScreen` via `SignerReviewMapping`) and the sender's progress (`ProgressScreen`: signing → proof → broadcast → sent); signing, proving and broadcast calls unchanged |
+| `MainActivity` moved to the new components | DONE for tokens, fonts, shared helpers, home, the signer's and the sender's review (`ReviewScreen` via `SignerReviewMapping`) and the sender's progress (`ProgressScreen`: signing → proof → broadcast → sent); signing, proving and broadcast calls unchanged |
 | Kotlin sources + R compiled (kotlinc 2.0.21 against Android 14, AppCompat 1.7, Material 1.12) | VERIFIED — no Gradle/SDK here; Gradle `assembleDebug` not run in this session |
-| JVM tests (all 12 files, incl. `SignerReviewMappingTest`) | VERIFIED — **97 passed** |
+| JVM tests (all 12 files, incl. `SignerReviewMappingTest`) | VERIFIED — **98 passed** |
 | Screens rendered with Robolectric native graphics | VERIFIED visually: home, welcome, settings, review (clean, warning, refused), progress (waiting, ready, sent, failed) — `docs/design/screenshots/` |
 
 Defect fixed: 12 Rust tests read fixtures from `/home/cabbit/...`; they now use `CARGO_MANIFEST_DIR/../<file>` (the `.bin` fixtures are in the repo root), and `ZKF_*` overrides still work. `route_b_verify` failed on a clean checkout before this. `route_d` also overwrote the checked-in `route-d-tx.bin` (whose txid `route_b_verify` pins) with a freshly proven transaction; it now writes to `CARGO_TARGET_TMPDIR`.
