@@ -1,0 +1,114 @@
+package io.frostun.wallet.ui
+
+/**
+ * Plain data for the redesigned screens. No Android types: the app maps its
+ * own records (SignerTxViewData, the signing session, …) into these, and the
+ * rules below are covered by JVM tests.
+ */
+
+/** What the signer sees before approving. Built from the locally inspected PCZT, never from the request. */
+data class ReviewModel(
+    /** Who asked, e.g. "Director"; null when this phone built the payment. */
+    val requester: String?,
+    /** Requester's device fingerprint, hex; grouped for display. */
+    val requesterFingerprint: String?,
+    val amountZat: Long,
+    /** Full recipient address; drawn whole with strong ends. */
+    val recipient: String,
+    /** "Orchard address", "Ironwood address", … */
+    val recipientKind: String,
+    /** Decrypted memo; null when there is none, "" is an empty memo. */
+    val memo: String?,
+    val network: String,
+    val feeZat: Long,
+    val changeZat: Long,
+    val spendCount: Int,
+    val pool: String,
+    val paymentOutputs: Int,
+    val changeOutputs: Int,
+    /** What this phone verified, one line each. Shown only when nothing is refused. */
+    val checks: List<String>,
+    val intentHashHex: String,
+    /** This signature's position, e.g. 1 of 2. */
+    val signatureIndex: Int,
+    val threshold: Int,
+    /** Reasons this phone refuses to sign (unknown output, mainnet, mismatch…). Non-empty = no Approve. */
+    val refusals: List<String> = emptyList(),
+) {
+    val canApprove: Boolean
+        get() = refusals.isEmpty() && amountZat > 0 && recipient.isNotBlank() &&
+            intentHashHex.isNotBlank() && threshold >= 2 && signatureIndex in 1..threshold
+
+    val signatureLabel: String get() = "signature $signatureIndex of $threshold"
+
+    val outputsLabel: String
+        get() {
+            val pay = if (paymentOutputs == 1) "1 payment" else "$paymentOutputs payments"
+            return when (changeOutputs) {
+                0 -> pay
+                1 -> "$pay + 1 change"
+                else -> "$pay + $changeOutputs change"
+            }
+        }
+
+    val spendsLabel: String get() = (if (spendCount == 1) "1 note" else "$spendCount notes") + " · $pool"
+
+    /** Short intent hash for the footer: first and last 8 hex digits, grouped. */
+    val intentShort: String
+        get() {
+            val h = intentHashHex.filter { it.isLetterOrDigit() }.lowercase()
+            return if (h.length <= 16) FrostFormat.groupHex(h).lowercase()
+            else FrostFormat.groupHex(h.take(8)).lowercase() + " \u2026 " + FrostFormat.groupHex(h.takeLast(8)).lowercase()
+        }
+}
+
+/** The life of one payment after the first approval. */
+enum class SigningStage { WAITING_FOR_SIGNERS, SIGNING, PROVING, BROADCASTING, MINED }
+
+enum class StepState { DONE, CURRENT, PENDING, FAILED }
+
+data class ProgressStep(val title: String, val detail: String, val state: StepState)
+
+object SigningSteps {
+    /**
+     * Steps for the progress screen. [approvals] is how many signers approved
+     * so far (this phone included), [threshold] how many are needed. When
+     * [failedReason] is set, the step of [stage] failed and shows the reason.
+     */
+    fun of(
+        stage: SigningStage,
+        approvals: Int,
+        threshold: Int,
+        builtBy: String,
+        failedReason: String? = null,
+        minedHeight: Long? = null,
+    ): List<ProgressStep> {
+        require(threshold >= 1) { "threshold must be positive" }
+        val missing = (threshold - approvals).coerceAtLeast(0)
+        val at = when (stage) {
+            SigningStage.WAITING_FOR_SIGNERS -> 1
+            SigningStage.SIGNING -> 2
+            SigningStage.PROVING -> 3
+            SigningStage.BROADCASTING -> 4
+            SigningStage.MINED -> 5
+        }
+        val defs = listOf(
+            "Built and reviewed" to builtBy,
+            (if (missing == 0) "Approved by $threshold of $threshold" else "Approvals") to
+                ("$approvals of $threshold" + if (missing > 0) " \u00b7 waiting for $missing more" else ""),
+            "Signature combined" to "FROST \u00b7 $threshold shares",
+            "Proof created" to "Halo 2 \u00b7 on this phone",
+            "Sent to the network" to "lightwalletd",
+            "Mined" to (minedHeight?.let { "block $it" } ?: "usually 1\u20133 minutes"),
+        )
+        val mined = stage == SigningStage.MINED && failedReason == null
+        return defs.mapIndexed { i, (title, detail) ->
+            when {
+                mined || i < at -> ProgressStep(title, detail, StepState.DONE)
+                i == at && failedReason != null -> ProgressStep(title, failedReason, StepState.FAILED)
+                i == at -> ProgressStep(title, detail, StepState.CURRENT)
+                else -> ProgressStep(title, detail, StepState.PENDING)
+            }
+        }
+    }
+}

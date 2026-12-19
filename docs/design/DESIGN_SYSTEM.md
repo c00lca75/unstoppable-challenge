@@ -97,11 +97,38 @@ XML resources: `res/values/colors.xml` (`fw_*`, both sets), `dimens.xml`, `theme
 | Create vault | Step dots; 2 of 3, 3 of 4, 3 of 5 and 4 of 5 as cards with dot diagrams; consequences spelled out (who can send, how many can be lost, collusion risk). |
 | Device PIN | Six hollow dots, mono keypad, fingerprint chip. |
 | Share backup | Blurred code grid until "Tap to reveal"; rules with icons; honest note that the identity is not in the backup yet; "I saved it" stays disabled until revealed. |
+| Send | Recipient card with validation line (pool, network) and scan; amount typed on a mono keypad, fiat and fee under it; `Max`; encrypted memo with a byte counter; who approves next; the button explains why it is disabled (no amount, more than the vault holds). |
+| Signing progress | Vertical stepper: built → approvals (waiting for N more) → FROST signature → Halo 2 proof → broadcast → mined; txid card once broadcast; "Withdraw the request" while waiting. |
+| New invoice | Amount and purpose (becomes the memo); QR with the ZIP 321 link; the link itself with the parts that matter in strong text; an honest note that only the amount is matched today. |
+
+## Ready-made screens (Android)
+
+`ui/ReviewScreen.kt` and `ui/ProgressScreen.kt` build whole screens from plain models in
+`ui/ScreenModels.kt`, so `MainActivity` only maps its own data:
+
+```kotlin
+val model = ReviewModel(
+    requester = request.initiatorName, requesterFingerprint = request.initiatorFingerprintHex,
+    amountZat = view.amountZat, recipient = view.recipient, recipientKind = "Orchard address",
+    memo = view.memo, network = view.networkLabel, feeZat = view.feeZat, changeZat = view.changeZat,
+    spendCount = view.spends, pool = "Orchard", paymentOutputs = view.payments, changeOutputs = view.changes,
+    checks = listOf("Every output decoded, none unknown", "Signed message equals the transaction",
+                    "Change returns to this vault", "Request not seen before"),
+    intentHashHex = view.intentHashHex, signatureIndex = 1, threshold = acc.threshold,
+    refusals = ReviewPolicy.reasons(view),   // non-empty → no Approve button
+)
+setContentView(ReviewScreen.build(this, model, onBack = ::reject, onReject = ::reject, onApprove = ::approveWithAuth))
+```
+
+`ReviewModel.canApprove` is a second gate on top of `ReviewPolicy`: no refusals, a positive
+amount, a recipient, an intent hash and a valid signature index. `SigningSteps.of(stage,
+approvals, threshold, builtBy, failedReason, minedHeight)` gives the progress steps. Both are
+covered by `ScreenModelsTest`.
 
 ## Porting status
 
 - Done: tokens, fonts, drawables and theme in `res/`; `FrostUi` and `FrostFormat` compiled
-  against Android 14 and androidx.core; `FrostFormatTest` passes (8 tests); resources link with
+  against Android 14 and androidx.core, with `ReviewScreen`, `ProgressScreen` and `ScreenModels`; `FrostFormatTest` and `ScreenModelsTest` pass (13 tests); resources link with
   `aapt2` against Material 1.12 and AppCompat 1.7.
 - Not done: `MainActivity` still paints its own colours in code (`#151515`, `#D9A94E`, …). Those
   call sites should move to `FrostUi`/`fw_*`, screen by screen, starting with the review screen.
