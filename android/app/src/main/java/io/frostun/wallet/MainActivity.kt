@@ -39,6 +39,9 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.button.MaterialButton
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import io.frostun.wallet.ui.ReviewScreen
+import io.frostun.wallet.ui.SignerReviewMapping
+import io.frostun.wallet.ui.FrostUi
 import uniffi.frost_core_prototype.PcztProposal
 import uniffi.frost_core_prototype.Session
 import uniffi.frost_core_prototype.Share
@@ -210,8 +213,7 @@ class MainActivity : AppCompatActivity() {
         val threshold = acc?.threshold ?: 2
         val holdsEnough = acc != null && localSignerCount >= threshold
         render(page(back = false, title = "Frost Wallet") {
-            addView(text("Frost Wallet", 30f, TEXT, bold = true))
-            addView(text("Shared treasury · FROST threshold", 14f, ACCENT))
+            addView(text("Shared treasury · FROST threshold", 15f, MUTED))
             addView(spacer(18))
             addView(card {
                 addView(text("Spending is authorized by a FROST group key. No device ever holds the full spending key.", 13f, MUTED))
@@ -220,7 +222,7 @@ class MainActivity : AppCompatActivity() {
             })
             addView(spacer(16))
             addView(card {
-                addView(text("HOW IT WORKS", 10f, MUTED, bold = true))
+                addView(text("How it works", 13f, MUTED, bold = true))
                 addView(spacer(6))
                 addView(text(
                     if (holdsEnough) {
@@ -242,7 +244,8 @@ class MainActivity : AppCompatActivity() {
                 addView(primary("Open vault") { showDashboard() })
                 addView(spacer(10))
             }
-            addView(primary(if (has) "Create another vault" else "Create shared vault") { showCreate() })
+            // One main action per screen: with a vault present, creating another is secondary.
+            addView(if (has) secondary("Create another vault") { showCreate() } else primary("Create shared vault") { showCreate() })
             addView(spacer(10))
             addView(secondary("Join with participant backup") { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) })
             addView(spacer(10))
@@ -294,21 +297,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun syncStatusText(st: uniffi.frost_core_prototype.SyncStatus?): String {
+        val block = st?.scanned ?: 0u
+        return when {
+            syncing -> "${L.t("block")} $block · ${L.t("syncing").lowercase()}"
+            syncError != null -> L.t("sync_error")
+            st == null -> L.t("not_synced")
+            st.synced -> "${L.t("block")} $block · ${L.t("synced").lowercase()} ${agoText()}"
+            else -> "${L.t("block")} $block · ${L.t("scanning").lowercase()}"
+        }
+    }
+
     private fun updateSyncText() {
         val tv = tvSync ?: return
         val st = status
-        val block = st?.scanned ?: 0u
         val msg: String
         var color = MUTED
+        msg = syncStatusText(st)
         when {
-            syncing -> msg = "${L.t("block").uppercase()} $block · ${L.t("syncing").uppercase()}"
-            syncError != null -> { msg = L.t("sync_error").uppercase(); color = DANGER }
-            st == null -> msg = L.t("not_synced").uppercase()
-            st.synced -> {
-                msg = "${L.t("block").uppercase()} $block · ${L.t("synced").uppercase()} ${agoText().uppercase()}"
-                color = GREEN
-            }
-            else -> msg = "${L.t("block").uppercase()} $block · ${L.t("scanning").uppercase()}"
+            syncing -> Unit
+            syncError != null -> color = DANGER
+            st?.synced == true -> color = GREEN
         }
         tv.text = msg
         tv.setTextColor(color)
@@ -446,13 +455,15 @@ class MainActivity : AppCompatActivity() {
         MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             text = label
             textSize = 14f
-            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_semibold)
             setTextColor(DANGER)
             isAllCaps = false
             strokeWidth = dp(1)
-            strokeColor = android.content.res.ColorStateList.valueOf(Color.parseColor("#5A3A3A"))
+            strokeColor = android.content.res.ColorStateList.valueOf(DANGER)
             backgroundTintList = android.content.res.ColorStateList.valueOf(Color.TRANSPARENT)
             cornerRadius = dp(26)
+            insetTop = 0
+            insetBottom = 0
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
@@ -463,10 +474,12 @@ class MainActivity : AppCompatActivity() {
         MaterialButton(this).apply {
             text = label
             textSize = 14f
-            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
-            setTextColor(Color.WHITE)
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_semibold)
+            setTextColor(INK)
             backgroundTintList = android.content.res.ColorStateList.valueOf(DANGER)
             cornerRadius = dp(26)
+            insetTop = 0
+            insetBottom = 0
             isAllCaps = false
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(
@@ -486,9 +499,9 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(ledgerChip(
                     if (acc.distributed) {
-                        L.t("testnet").uppercase() + " · " + L.t("distributed").uppercase()
+                        L.t("testnet") + " · " + L.t("distributed").lowercase()
                     } else {
-                        L.t("testnet").uppercase()
+                        L.t("testnet")
                     },
                 ))
                 addView(View(this@MainActivity).apply {
@@ -496,19 +509,24 @@ class MainActivity : AppCompatActivity() {
                 })
                 addView(text(
                     if (local.isNotEmpty() && Roles.signerIds(acc.participants, acc.participantRoles, local).isEmpty()) {
-                        "AUDITOR · VIEW-ONLY"
+                        "Auditor · view-only"
                     } else if (local.isNotEmpty()) {
-                        "${Roles.signerIds(acc.participants, acc.participantRoles, local).size} " +
-                            "${L.t("signers").uppercase()} ${L.t("on_device").uppercase()}"
+                        "${L.t("signers")}: " +
+                            "${Roles.signerIds(acc.participants, acc.participantRoles, local).size} ${L.t("on_device")}"
                     } else {
-                        L.t("watch_only").uppercase()
+                        L.t("watch_only")
                     },
-                    9f, MUTED, bold = true,
-                ).apply { letterSpacing = 0.12f })
+                    12f, MUTED,
+                ))
             })
             deviceShareWarning()?.let { warning ->
                 addView(spacer(10))
-                addView(card { addView(text(warning, 11f, WARN)) })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(R.drawable.fw_card_warning)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    addView(text(warning, 13f, TEXT))
+                })
             }
             addView(spacer(26))
             addView(sectionLabel(L.t("balance")))
@@ -517,10 +535,9 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.BOTTOM
                 val amount = if (st != null) zec(st.balanceZat.toLong()).removeSuffix(" ZEC") else "—"
-                addView(text(amount, 46f, TEXT))
-                addView(text(" ZEC", 13f, MUTED).apply {
-                    letterSpacing = 0.12f
-                    setPadding(0, 0, 0, dp(10))
+                addView(text(amount, 40f, TEXT, mono = true).apply { setLineSpacing(0f, 1f) })
+                addView(text(" ZEC", 16f, MUTED, mono = true).apply {
+                    setPadding(0, 0, 0, dp(7))
                 })
             })
             addView(spacer(6))
@@ -528,16 +545,8 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(12),
             ))
             addView(spacer(10))
-            val block = if (st != null) st.scanned else 0u
-            val statusText = when {
-                syncing -> "${L.t("block").uppercase()} $block · ${L.t("syncing").uppercase()}"
-                syncError != null -> L.t("sync_error").uppercase()
-                st == null -> L.t("not_synced").uppercase()
-                st.synced -> "${L.t("block").uppercase()} $block · ${L.t("synced").uppercase()} ${agoText().uppercase()}"
-                else -> "${L.t("block").uppercase()} $block · ${L.t("scanning").uppercase()}"
-            }
             tvSync = text(
-                statusText, 10f,
+                syncStatusText(st), 12f,
                 when {
                     syncing -> ACCENT
                     syncError != null -> DANGER
@@ -545,20 +554,20 @@ class MainActivity : AppCompatActivity() {
                     else -> MUTED
                 },
                 mono = true,
-            ).apply { letterSpacing = 0.08f }
+            )
             addView(tvSync)
             val confirming = if (st != null) st.balanceZat.toLong() - st.spendableZat.toLong() else 0L
             if (confirming > 0) {
                 addView(spacer(6))
                 addView(text(
-                    "${L.t("available").uppercase()} ${zec(st!!.spendableZat.toLong()).uppercase()} · ${zec(confirming).uppercase()} ${L.t("confirming").uppercase()}",
-                    9f, WARN, mono = true,
-                ).apply { letterSpacing = 0.06f })
+                    "${L.t("available")} ${zec(st!!.spendableZat.toLong())} · ${zec(confirming)} ${L.t("confirming")}",
+                    12f, WARN, mono = true,
+                ))
             }
             val tenge = if (st != null) fiatText(st.balanceZat.toLong()) else null
             if (tenge != null) {
                 addView(spacer(4))
-                addView(text(tenge, 12f, TEXT, mono = true))
+                addView(text(tenge, 13f, MUTED, mono = true))
             }
             addView(spacer(26))
             addView(rule())
@@ -581,21 +590,19 @@ class MainActivity : AppCompatActivity() {
             addView(rowBetween(
                 sectionLabel("Address"),
                 TextView(this@MainActivity).apply {
-                    text = L.t("copy").uppercase()
-                    textSize = 9f
-                    letterSpacing = 0.18f
-                    typeface = manrope(true)
-                    setTextColor(BONE)
-                    setPadding(dp(12), dp(4), 0, dp(4))
+                    text = L.t("copy")
+                    textSize = 13f
+                    typeface = sans(true)
+                    setTextColor(TEXT)
+                    setPadding(dp(12), dp(8), 0, dp(8))
                     contentDescription = "Copy address"
                     setOnClickListener { copy(acc.unifiedAddress) }
                 },
             ))
             addView(spacer(8))
-            addView(text(acc.unifiedAddress.chunked(4).joinToString(" "), 11f, TEXT, mono = true).apply {
-                maxLines = 3
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setLineSpacing(0f, 1.6f)
+            // Whole address, first and last 6 characters strong (design: addresses are never cut).
+            addView(FrostUi.addressText(this@MainActivity, acc.unifiedAddress).apply {
+                setTextIsSelectable(false)
                 setOnClickListener { showAddress(acc.unifiedAddress) }
             })
             addView(spacer(26))
@@ -604,10 +611,10 @@ class MainActivity : AppCompatActivity() {
             addView(rowBetween(
                 sectionLabel("${L.t("signers")} · ${acc.threshold} of ${acc.participants.size}"),
                 text(
-                    if (local.isEmpty()) L.t("watch_only").uppercase()
-                    else "${local.first()} ${L.t("local").uppercase()}",
-                    9f, MUTED, bold = true,
-                ).apply { letterSpacing = 0.12f },
+                    if (local.isEmpty()) L.t("watch_only")
+                    else "${local.first()} ${L.t("local")}",
+                    12f, MUTED, mono = local.isNotEmpty(),
+                ),
             ))
             addView(spacer(12))
             addView(LinearLayout(this@MainActivity).apply {
@@ -620,9 +627,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     col.addView(TextView(this@MainActivity).apply {
                         text = id
-                        textSize = 12f
+                        textSize = 13f
                         gravity = Gravity.CENTER
-                        typeface = manrope(true)
+                        typeface = FrostUi.mono(this@MainActivity)
                         setTextColor(if (isLocal) INK else MUTED)
                         contentDescription = "Participant $id, ${roleFor(id)}, ${if (isLocal) L.t("local") else L.t("remote")}"
                         background = GradientDrawable().apply {
@@ -636,10 +643,10 @@ class MainActivity : AppCompatActivity() {
                         }
                     }, LinearLayout.LayoutParams(dp(40), dp(40)))
                     col.addView(text(
-                        roleFor(id).uppercase(),
-                        8f, if (isLocal) TEXT else MUTED, bold = true,
+                        roleFor(id),
+                        12f, if (isLocal) TEXT else MUTED,
                     ).apply {
-                        letterSpacing = 0.14f
+                        gravity = Gravity.CENTER
                         setPadding(0, dp(6), 0, 0)
                     })
                     addView(col, LinearLayout.LayoutParams(
@@ -653,7 +660,7 @@ class MainActivity : AppCompatActivity() {
                 addView(text(
                     "Auditor ${localAuditors.joinToString(", ")} is view-only on this device. " +
                         "Roles are application policy; any ${acc.threshold} shares can still sign.",
-                    10f, MUTED,
+                    12f, MUTED,
                 ))
             }
             addView(spacer(18))
@@ -670,9 +677,7 @@ class MainActivity : AppCompatActivity() {
             addView(spacer(26))
             addView(rule())
             addView(spacer(12))
-            addView(text("ZKF · SHARED VAULT · TESTNET", 8f, MUTED, mono = true).apply {
-                letterSpacing = 0.16f
-            })
+            addView(text("Frost Wallet · shared vault · testnet only", 12f, MUTED))
             addView(spacer(8))
         })
         if (autoSync && !syncing && syncError == null && (st == null || lastSyncAge() > 120_000)) {
@@ -1250,7 +1255,7 @@ class MainActivity : AppCompatActivity() {
                 if (memo.isNotEmpty()) addView(text(memo, 13f, MUTED))
                 addView(spacer(6))
                 addView(text(
-                    if (paid) L.t("confirmed").uppercase() else L.t("open").uppercase(),
+                    if (paid) L.t("confirmed") else L.t("open"),
                     11f, if (paid) GREEN else WARN, bold = true,
                 ))
                 addView(spacer(10))
@@ -1330,7 +1335,7 @@ class MainActivity : AppCompatActivity() {
                 if (memo.isNotEmpty()) addView(text(memo, 13f, MUTED))
                 addView(spacer(4))
                 addView(text(
-                    L.t("open").uppercase() + " · " + L.t("testnet").uppercase(),
+                    L.t("open") + " · " + L.t("testnet"),
                     10f, WARN, bold = true,
                 ))
                 addView(spacer(10))
@@ -1767,7 +1772,7 @@ class MainActivity : AppCompatActivity() {
                 kv("Fee", zec(fee))
                 kv("Size", "$size bytes")
                 addView(spacer(10))
-                addView(text("TXID", 10f, MUTED, bold = true))
+                addView(text("Transaction ID", 13f, MUTED, bold = true))
                 addView(text(txid, 11f, TEXT, mono = true))
             })
             addView(spacer(12))
@@ -1891,7 +1896,7 @@ class MainActivity : AppCompatActivity() {
                         addView(rowBetween(
                             text(memo.ifEmpty { L.t("invoice") }, 14f, TEXT, bold = true),
                             text(
-                                if (paid) L.t("confirmed").uppercase() else L.t("open").uppercase(),
+                                if (paid) L.t("confirmed") else L.t("open"),
                                 10f, if (paid) GREEN else WARN, bold = true,
                             ),
                         ))
@@ -2014,7 +2019,7 @@ class MainActivity : AppCompatActivity() {
                 item.fee?.let { kv("Fee", zec(it)) }
                 item.to?.let { kv("Recipient", shortTxid(it)) }
                 addView(spacer(10))
-                addView(text("TXID", 10f, MUTED, bold = true))
+                addView(text("Transaction ID", 13f, MUTED, bold = true))
                 addView(spacer(4))
                 addView(text(item.txid, 11f, TEXT, mono = true))
                 addView(spacer(12))
@@ -2088,7 +2093,7 @@ class MainActivity : AppCompatActivity() {
 
         render(page(title = "Roles & policy", backTo = { showParticipants() }) {
             addView(card {
-                addView(text("APPLICATION POLICY, NOT CRYPTO", 10f, WARN, bold = true))
+                addView(text("Application policy, not cryptography", 13f, WARN, bold = true))
                 addView(spacer(6))
                 addView(text(Roles.DISCLAIMER, 11f, MUTED))
             })
@@ -2104,7 +2109,7 @@ class MainActivity : AppCompatActivity() {
                 addView(card {
                     addView(rowBetween(
                         text("Participant $id", 14f, TEXT, bold = true),
-                        text(roleLabel(role).uppercase(), 10f, if (role.canSign) ACCENT else WARN, bold = true),
+                        text(roleLabel(role), 10f, if (role.canSign) ACCENT else WARN, bold = true),
                     ))
                     addView(spacer(4))
                     addView(text(
@@ -2425,7 +2430,7 @@ class MainActivity : AppCompatActivity() {
             showParticipants()
         }) {
             addView(card {
-                addView(text("DEVICE IDENTITY", 10f, MUTED, bold = true))
+                addView(text("Device identity", 13f, MUTED, bold = true))
                 addView(spacer(4))
                 addView(text(
                     DeviceIdentity.labelOrUnavailable(store.stateDir),
@@ -2588,7 +2593,7 @@ class MainActivity : AppCompatActivity() {
             if (!acc?.room.isNullOrEmpty()) {
                 addView(spacer(12))
                 addView(card {
-                    addView(text("ROOM ID", 10f, MUTED, bold = true))
+                    addView(text("Room ID", 13f, MUTED, bold = true))
                     addView(spacer(4))
                     addView(text(acc!!.room, 11f, TEXT, mono = true))
                     addView(spacer(10))
@@ -2615,7 +2620,7 @@ class MainActivity : AppCompatActivity() {
             setText(store.account?.server ?: DEFAULT_SERVER)
         }
         render(navPage("settings", L.t("settings")) {
-            addView(text("NETWORK", 10f, MUTED, bold = true))
+            addView(text("Network", 13f, MUTED, bold = true))
             addView(spacer(6))
             addView(server)
             addView(spacer(8))
@@ -2642,7 +2647,7 @@ class MainActivity : AppCompatActivity() {
                 }
             })
             addView(spacer(18))
-            addView(text(L.t("language").uppercase(), 10f, MUTED, bold = true))
+            addView(text(L.t("language"), 10f, MUTED, bold = true))
             addView(spacer(6))
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2668,7 +2673,7 @@ class MainActivity : AppCompatActivity() {
                     }
             })
             addView(spacer(14))
-            addView(text(L.t("currency").uppercase(), 10f, MUTED, bold = true))
+            addView(text(L.t("currency"), 10f, MUTED, bold = true))
             addView(spacer(6))
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2697,7 +2702,7 @@ class MainActivity : AppCompatActivity() {
             addView(spacer(6))
             addView(text("Rate from a public API; it reveals your IP. Cached for 10 min.", 10f, MUTED))
             addView(spacer(18))
-            addView(text(L.t("about").uppercase(), 10f, MUTED, bold = true))
+            addView(text(L.t("about"), 10f, MUTED, bold = true))
             addView(spacer(6))
             addView(secondary("How the 2-of-3 vault works") { showHowItWorks() })
             addView(spacer(8))
@@ -2717,7 +2722,7 @@ class MainActivity : AppCompatActivity() {
             addView(spacer(10))
             addView(secondary("Device identities & roster") { showRoster() })
             addView(spacer(18))
-            addView(text("DANGER ZONE", 10f, DANGER, bold = true))
+            addView(text("Danger zone", 13f, DANGER, bold = true))
             addView(spacer(6))
             addView(dangerOutline("Delete wallet from this device") { confirmDelete() })
             addView(spacer(18))
@@ -2793,13 +2798,13 @@ class MainActivity : AppCompatActivity() {
             text = label
             textSize = 11f
             gravity = Gravity.CENTER
-            typeface = manrope(selected)
+            typeface = sans(selected)
             setTextColor(if (selected) ACCENT else MUTED)
             setPadding(dp(4), dp(8), dp(4), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 if (selected) {
-                    setColor(Color.parseColor("#292929"))
+                    setColor(S2)
                     setStroke(dp(1), ACCENT)
                 } else {
                     setColor(Color.TRANSPARENT)
@@ -2818,7 +2823,7 @@ class MainActivity : AppCompatActivity() {
         render(page(title = "Distributed ${initialT}-of-${initialN}") {
             addView(text("Each participant generates its own secret share on its own device. Round-2 shares are encrypted per recipient (X25519 + HKDF + XChaCha20-Poly1305); the relay only sees ciphertext.", 12f, MUTED))
             addView(spacer(14))
-            addView(text("VAULT SHAPE", 10f, MUTED, bold = true))
+            addView(text("Vault shape", 13f, MUTED, bold = true))
             addView(spacer(6))
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2949,7 +2954,7 @@ class MainActivity : AppCompatActivity() {
             addView(secondary("Signing (review-first)") { showDistributedSigning() })
             addView(spacer(20))
             addView(card {
-                addView(text("DEVELOPER · LEGACY DKG (NO ROSTER)", 10f, DANGER, bold = true))
+                addView(text("Developer · legacy DKG (no roster)", 13f, DANGER, bold = true))
                 addView(spacer(4))
                 addView(text(
                     "Runs the old ceremony: no device identity, no roster. Review-first " +
@@ -3088,7 +3093,7 @@ class MainActivity : AppCompatActivity() {
             })
             addView(spacer(14))
             addView(card {
-                addView(text("SIGNER · REVIEW FIRST", 10f, MUTED, bold = true))
+                addView(text("Signer · review first", 13f, MUTED, bold = true))
                 addView(spacer(6))
                 if (localSigners.isEmpty()) {
                     addView(text(
@@ -3119,7 +3124,7 @@ class MainActivity : AppCompatActivity() {
             })
             addView(spacer(10))
             addView(card {
-                addView(text("DEVICE IDENTITY", 10f, MUTED, bold = true))
+                addView(text("Device identity", 13f, MUTED, bold = true))
                 addView(spacer(4))
                 addView(text(DeviceIdentity.labelOrUnavailable(store.stateDir), 11f, TEXT, mono = true))
                 addView(spacer(6))
@@ -3138,7 +3143,7 @@ class MainActivity : AppCompatActivity() {
                 addView(secondary("Device identities & roster") { showRoster() })
             })
             addView(spacer(16))
-            addView(card { addView(text("RESULT", 10f, MUTED, bold = true)); addView(spacer(6)); addView(out) })
+            addView(card { addView(text("Result", 13f, MUTED, bold = true)); addView(spacer(6)); addView(out) })
             addView(spacer(10))
             addView(text(Roles.DISCLAIMER, 10f, MUTED))
         })
@@ -3241,91 +3246,36 @@ class MainActivity : AppCompatActivity() {
         if (ctx.request.threshold > 0 && ctx.request.threshold != (acc?.threshold ?: 0)) {
             extraReasons += "The request threshold does not match this vault's threshold."
         }
-        val canApprove = decision.canApprove && extraReasons.isEmpty()
+        val model = SignerReviewMapping.model(
+            view = view,
+            request = ctx.request,
+            decision = decision,
+            extraRefusals = extraReasons,
+            expectedAkHex = acc?.fvkHex?.take(64) ?: "",
+            vaultAddress = vaultAddressForInspection(acc),
+            threshold = acc?.threshold ?: 0,
+            participants = acc?.participants?.size ?: 0,
+            requesterRole = if (ctx.request.initiator > 0) roleFor("%02d".format(ctx.request.initiator)) else null,
+            deviceFingerprint = DeviceIdentity.current()?.let { IdentityDisplay.short(it.fingerprint) },
+        )
+        // The model can only add refusals; the old rule must still hold.
+        val canApprove = decision.canApprove && extraReasons.isEmpty() && model.canApprove
 
-        render(page(title = "Check transaction", backTo = { confirmAbandonSignerRequest() }) {
-            addView(card {
-                addView(text("REVIEW BEFORE SIGNING", 10f, DANGER, bold = true))
-                addView(spacer(4))
-                addView(text(ReviewPolicy.IRREVERSIBLE_WARNING, 11f, WARN))
-            })
-            addView(spacer(10))
-            addView(card {
-                addView(text("SIGNING REQUEST", 10f, MUTED, bold = true))
-                addView(spacer(4))
-                kv("Request", ReviewPolicy.shortHex(ctx.request.requestId))
-                kv("Initiator", "participant %02d".format(ctx.request.initiator))
-                kv("Threshold", "${ctx.request.threshold} of ${acc?.participants?.size ?: 0}")
-                DeviceIdentity.current()?.let {
-                    kv("This device", IdentityDisplay.short(it.fingerprint))
-                }
-                if (ctx.request.sessionId.isNotBlank()) kv("Session", ReviewPolicy.shortHex(ctx.request.sessionId))
-            })
-            addView(spacer(10))
-            addView(card {
-                addView(text("TRANSACTION", 10f, MUTED, bold = true))
-                addView(spacer(6))
-                kv("Vault ak", ReviewPolicy.shortHex(view.vaultAkHex))
-                kv("Network", view.network.ifBlank { "not reported" })
-                kv("Recipient", view.recipient.ifBlank { "not reported" })
-                kv("Amount", ReviewPolicy.zec(view.amountZat))
-                kv("Fee", ReviewPolicy.zec(view.feeZat))
-                if (view.memo.isNotBlank()) kv("Memo", view.memo)
-                kv("Spends", view.spends.toString())
-                kv("Intent", ReviewPolicy.shortHex(view.intentHashHex))
-                if (view.sighashHex.isNotBlank()) kv("Sighash", ReviewPolicy.shortHex(view.sighashHex))
-                if (decision.changeDetected) kv("Change", "vault-address output identified")
-            })
-            if (view.outputs.isNotEmpty()) {
-                addView(spacer(10))
-                addView(card {
-                    addView(text("OUTPUTS", 10f, MUTED, bold = true))
-                    addView(spacer(4))
-                    view.outputs.forEachIndexed { index, output ->
-                        addView(text("${index + 1}. $output", 10f, TEXT, mono = true))
-                    }
-                })
-            }
-            if (view.unknownOutputs.isNotEmpty()) {
-                addView(spacer(10))
-                addView(card {
-                    addView(text("UNKNOWN OUTPUTS · APPROVAL BLOCKED", 11f, DANGER, bold = true))
-                    view.unknownOutputs.forEachIndexed { index, output ->
-                        addView(text("${index + 1}. $output", 10f, DANGER, mono = true))
-                    }
-                })
-            }
-            if (!canApprove) {
-                addView(spacer(10))
-                addView(card {
-                    addView(text("CANNOT APPROVE", 11f, DANGER, bold = true))
-                    addView(spacer(4))
-                    (decision.reasons + extraReasons).forEach { reason ->
-                        addView(text("• $reason", 11f, DANGER))
-                    }
-                })
-            }
-            addView(spacer(10))
-            decision.warnings
-                .filter { it != ReviewPolicy.IRREVERSIBLE_WARNING }
-                .forEach { warning ->
-                    addView(text("⚠ $warning", 10f, WARN))
-                    addView(spacer(4))
-                }
-            addView(spacer(12))
-            if (canApprove) {
-                addView(primary("Approve and sign") { approveSignerRequest(ctx, view) })
-                addView(spacer(8))
-            }
-            addView(dangerOutline("Reject request") { promptReject(ctx) })
-        })
+        render(ReviewScreen.build(
+            this,
+            if (canApprove) model else model.copy(refusals = model.refusals.ifEmpty { listOf("The request is incomplete.") }),
+            onBack = { confirmAbandonSignerRequest() },
+            onReject = { promptReject(ctx) },
+            onApprove = { if (canApprove) approveSignerRequest(ctx, view) },
+            footnote = ReviewPolicy.IRREVERSIBLE_WARNING,
+        ))
     }
 
     private fun showSignerInspectionFailed(ctx: SignerContext, reason: String) {
         currentScreen = "signer_review"
         render(page(title = "Check transaction", backTo = { confirmAbandonSignerRequest() }) {
             addView(card {
-                addView(text("INSPECTION FAILED · APPROVAL DISABLED", 11f, DANGER, bold = true))
+                addView(text("Inspection failed · approval disabled", 13f, DANGER, bold = true))
                 addView(spacer(6))
                 addView(text(
                     "The PCZT could not be parsed locally, so this device cannot show what it " +
@@ -4103,8 +4053,8 @@ class MainActivity : AppCompatActivity() {
         val content: View
         if (onRefresh != null) {
             val srl = SwipeRefreshLayout(this).apply {
-                setColorSchemeColors(ACCENT)
-                setProgressBackgroundColorSchemeColor(CARD)
+                setColorSchemeColors(TEXT)
+                setProgressBackgroundColorSchemeColor(S2)
                 setOnRefreshListener {
                     isRefreshing = true
                     onRefresh()
@@ -4127,18 +4077,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bottomNav(current: String): View {
+        // Floating pill tab bar (design: Home artboard).
         val outer = FrameLayout(this).apply {
-            setPadding(dp(14), dp(6), dp(14), dp(10))
+            setPadding(dp(16), dp(6), dp(16), dp(12))
             setBackgroundColor(BG)
         }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(28).toFloat()
-                setColor(Color.parseColor("#1C1C1C"))
-                setStroke(dp(1), Color.parseColor("#2E2E2E"))
-            }
-            elevation = dp(10).toFloat()
+            setBackgroundResource(R.drawable.fw_nav_bar)
+            elevation = dp(8).toFloat()
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         val entries = listOf(
@@ -4154,24 +4101,24 @@ class MainActivity : AppCompatActivity() {
                 textSize = 11f
                 gravity = Gravity.CENTER
                 maxLines = 1
-                typeface = manrope(selected)
-                setTextColor(if (selected) ACCENT else MUTED)
+                typeface = sans(selected)
+                setTextColor(if (selected) TEXT else MUTED)
                 setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0)
                 setCompoundDrawableTintList(
-                    android.content.res.ColorStateList.valueOf(if (selected) ACCENT else MUTED),
+                    android.content.res.ColorStateList.valueOf(if (selected) TEXT else MUTED),
                 )
-                compoundDrawablePadding = dp(4)
-                setPadding(dp(4), dp(9), dp(4), dp(9))
+                compoundDrawablePadding = dp(3)
+                setPadding(dp(4), dp(8), dp(4), dp(8))
                 if (selected) {
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(18).toFloat()
-                        setColor(Color.parseColor("#292929"))
+                        cornerRadius = dp(999).toFloat()
+                        setColor(S2)
                     }
                 }
                 foreground = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(Color.parseColor("#33FFFFFF")),
+                    android.content.res.ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(TEXT, 0x22)),
                     null,
-                    null,
+                    GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setColor(TEXT) },
                 )
                 setOnClickListener {
                     when (key) {
@@ -4196,48 +4143,25 @@ class MainActivity : AppCompatActivity() {
         setBackgroundColor(HAIR)
     }
 
+    /** Sentence-case caption above a group (the design drops all-caps labels). */
     private fun sectionLabel(s: String): View = TextView(this).apply {
-        text = s.uppercase()
-        textSize = 9f
-        letterSpacing = 0.18f
-        typeface = manrope(true)
+        text = s
+        textSize = 13f
+        typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_medium)
         setTextColor(MUTED)
     }
 
     private fun ledgerChip(label: String): View = TextView(this).apply {
         text = label
-        textSize = 9f
-        letterSpacing = 0.14f
-        typeface = manrope(true)
+        textSize = 12f
+        typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_medium)
         setTextColor(MUTED)
         setPadding(dp(10), dp(5), dp(10), dp(5))
-        background = GradientDrawable().apply {
-            cornerRadius = dp(6).toFloat()
-            setColor(Color.TRANSPARENT)
-            setStroke(dp(1), HAIR)
-        }
+        setBackgroundResource(R.drawable.fw_chip_outline)
     }
 
     private fun bonePrimary(label: String, icon: Int? = null, onClick: () -> Unit): View =
-        MaterialButton(this).apply {
-            text = label
-            textSize = 14f
-            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
-            setTextColor(INK)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(BONE)
-            cornerRadius = dp(26)
-            isAllCaps = false
-            if (icon != null) {
-                setIconResource(icon)
-                iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-                iconPadding = dp(8)
-                iconTint = android.content.res.ColorStateList.valueOf(INK)
-            }
-            setOnClickListener { onClick() }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
-            )
-        }
+        primary(label, icon, onClick)
 
     private fun showAddress(address: String) {
         if (address.isEmpty()) return
@@ -4260,12 +4184,17 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(20), dp(18), dp(20), dp(28))
         }
         if (back) {
-            ll.addView(text("‹  Back", 13f, MUTED).apply {
-                setPadding(0, 0, 0, dp(10))
+            ll.addView(ImageView(this).apply {
+                setImageResource(R.drawable.fw_back_24)
+                scaleType = ImageView.ScaleType.CENTER
+                contentDescription = "Back"
                 setOnClickListener { (backTo ?: { showDashboard() })() }
+            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = -dp(12)
+                bottomMargin = dp(4)
             })
         }
-        ll.addView(text(title, 24f, TEXT, bold = true))
+        ll.addView(text(title, 28f, TEXT, bold = true))
         ll.addView(spacer(12))
         ll.body()
         return ScrollView(this).apply {
@@ -4278,56 +4207,59 @@ class MainActivity : AppCompatActivity() {
     private fun card(body: LinearLayout.() -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(CARD)
-            }
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setBackgroundResource(R.drawable.fw_card)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             body()
         }
 
-    private fun manrope(bold: Boolean): android.graphics.Typeface? =
-        ResourcesCompat.getFont(this, if (bold) R.font.manrope_bold else R.font.manrope_regular)
+    private fun sans(bold: Boolean): android.graphics.Typeface? =
+        ResourcesCompat.getFont(this, if (bold) R.font.geist_semibold else R.font.geist_regular)
 
     private fun text(s: CharSequence, size: Float, color: Int, bold: Boolean = false, mono: Boolean = false): TextView =
         TextView(this).apply {
             text = s
-            textSize = size
+            textSize = maxOf(size, 12f)
             setTextColor(color)
-            typeface = if (mono) android.graphics.Typeface.MONOSPACE else manrope(bold)
+            typeface = if (mono) FrostUi.mono(this@MainActivity) else sans(bold)
+            if (mono) fontFeatureSettings = "tnum"
             setLineSpacing(0f, 1.2f)
         }
 
     private fun chip(label: String): View = TextView(this).apply {
         text = label
-        textSize = 9f
-        setTextColor(ACCENT)
-        typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_bold)
+        textSize = 12f
+        setTextColor(MUTED)
+        typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_medium)
         setPadding(dp(10), dp(5), dp(10), dp(5))
-        background = GradientDrawable().apply {
-            cornerRadius = dp(20).toFloat()
-            setColor(CARD)
-        }
+        setBackgroundResource(R.drawable.fw_chip)
     }
 
     private fun spacer(h: Int): View = View(this).apply {
         layoutParams = LinearLayout.LayoutParams(1, dp(h))
     }
 
+    private fun states(enabled: Int, disabled: Int) = android.content.res.ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(disabled, enabled),
+    )
+
+    /** Inverted pill (light on dark): the one main action of a screen. */
     private fun primary(label: String, icon: Int? = null, onClick: () -> Unit): View =
         MaterialButton(this).apply {
             text = label
-            textSize = 14f
-            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
-            setTextColor(Color.parseColor("#151515"))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            textSize = 15f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_semibold)
+            setTextColor(states(INK, MUTED))
+            backgroundTintList = states(ACCENT, S2)
             cornerRadius = dp(26)
+            insetTop = 0
+            insetBottom = 0
             isAllCaps = false
             if (icon != null) {
                 setIconResource(icon)
                 iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
                 iconPadding = dp(8)
-                iconTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#151515"))
+                iconTint = states(INK, MUTED)
             }
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(
@@ -4335,17 +4267,20 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+    /** Filled grey pill. Callers that mark a choice as selected recolour its stroke. */
     private fun secondary(label: String, icon: Int? = null, onClick: () -> Unit): View =
         MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             text = label
-            textSize = 13f
-            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
-            setTextColor(TEXT)
+            textSize = 14f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_semibold)
+            setTextColor(states(TEXT, MUTED))
             isAllCaps = false
             strokeWidth = dp(1)
-            strokeColor = android.content.res.ColorStateList.valueOf(BORDER)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.TRANSPARENT)
+            strokeColor = android.content.res.ColorStateList.valueOf(S2)
+            backgroundTintList = states(S2, CARD)
             cornerRadius = dp(26)
+            insetTop = 0
+            insetBottom = 0
             if (icon != null) {
                 setIconResource(icon)
                 iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
@@ -4380,14 +4315,10 @@ class MainActivity : AppCompatActivity() {
             this.hint = hint
             setTextColor(TEXT)
             setHintTextColor(MUTED)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(CARD)
-                setStroke(dp(1), BORDER)
-            }
+            setBackgroundResource(R.drawable.fw_field)
             setPadding(dp(14), dp(14), dp(14), dp(14))
-            textSize = 13f
-            if (mono) typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 15f
+            typeface = if (mono) FrostUi.mono(this@MainActivity) else sans(false)
             if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
 
@@ -4396,8 +4327,10 @@ class MainActivity : AppCompatActivity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#E60B0F14"))
-            addView(ProgressBar(this@MainActivity))
+            setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(BG, 0xEB))
+            addView(ProgressBar(this@MainActivity).apply {
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(TEXT)
+            })
             addView(TextView(this@MainActivity).apply {
                 text = message
                 setTextColor(TEXT)
@@ -4473,19 +4406,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 
-    companion object {
-        // Unstoppable design tokens (designkit dark palette)
-        private val BG = Color.parseColor("#151515")
-        private val CARD = Color.parseColor("#232323")
-        private val TEXT = Color.parseColor("#E8E8E8")
-        private val MUTED = Color.parseColor("#A8A8A8")
-        private val ACCENT = Color.parseColor("#D9A94E")
-        private val GREEN = Color.parseColor("#6FB98F")
-        private val WARN = Color.parseColor("#D9A94E")
-        private val DANGER = Color.parseColor("#C06A6A")
-        private val BORDER = Color.parseColor("#3A3A3A")
-        private val BONE = Color.parseColor("#E8E2D6")
-        private val INK = Color.parseColor("#151515")
-        private val HAIR = Color.parseColor("#2A2A2A")
-    }
+    // Design tokens: fw_* colours (res/values/colors.xml, docs/design/DESIGN_SYSTEM.md).
+    private fun token(id: Int): Int = androidx.core.content.ContextCompat.getColor(this, id)
+    private val BG by lazy { token(R.color.fw_bg) }
+    private val CARD by lazy { token(R.color.fw_s1) }
+    private val S2 by lazy { token(R.color.fw_s2) }
+    private val TEXT by lazy { token(R.color.fw_text) }
+    private val MUTED by lazy { token(R.color.fw_text2) }
+    private val ACCENT by lazy { token(R.color.fw_accent) }
+    private val GREEN by lazy { token(R.color.fw_green) }
+    private val WARN by lazy { token(R.color.fw_yellow) }
+    private val DANGER by lazy { token(R.color.fw_red) }
+    private val BORDER by lazy { token(R.color.fw_border) }
+    private val BONE by lazy { token(R.color.fw_accent) }
+    private val INK by lazy { token(R.color.fw_on_accent) }
+    private val HAIR by lazy { token(R.color.fw_s3) }
 }

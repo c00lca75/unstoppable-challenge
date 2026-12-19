@@ -104,34 +104,53 @@ XML resources: `res/values/colors.xml` (`fw_*`, both sets), `dimens.xml`, `theme
 ## Ready-made screens (Android)
 
 `ui/ReviewScreen.kt` and `ui/ProgressScreen.kt` build whole screens from plain models in
-`ui/ScreenModels.kt`, so `MainActivity` only maps its own data:
+`ui/ScreenModels.kt`. The signer's review is wired in `MainActivity.showSignerReview`:
 
 ```kotlin
-// Field names on the right are illustrative: use the app's SignerTxViewData / request record.
-val model = ReviewModel(
-    requester = request.initiatorName, requesterFingerprint = request.initiatorFingerprintHex,
-    amountZat = view.amountZat, recipient = view.recipient, recipientKind = "Orchard address",
-    memo = view.memo, network = view.networkLabel, feeZat = view.feeZat, changeZat = view.changeZat,
-    spendCount = view.spends, pool = "Orchard", paymentOutputs = view.payments, changeOutputs = view.changes,
-    checks = listOf("Every output decoded, none unknown", "Signed message equals the transaction",
-                    "Change returns to this vault", "Request not seen before"),
-    intentHashHex = view.intentHashHex, signatureIndex = 1, threshold = acc.threshold,
-    refusals = ReviewPolicy.reasons(view),   // non-empty → no Approve button
+val model = SignerReviewMapping.model(
+    view, ctx.request, decision, extraReasons,           // inspected PCZT, request, ReviewPolicy result
+    expectedAkHex, vaultAddress, acc.threshold, acc.participants.size,
+    requesterRole = roleFor(initiator), deviceFingerprint = IdentityDisplay.short(...),
 )
-setContentView(ReviewScreen.build(this, model, onBack = ::reject, onReject = ::reject, onApprove = ::approveWithAuth))
+val canApprove = decision.canApprove && extraReasons.isEmpty() && model.canApprove
+render(ReviewScreen.build(this, model, onBack, onReject = { promptReject(ctx) },
+    onApprove = { if (canApprove) approveSignerRequest(ctx, view) }, footnote = IRREVERSIBLE_WARNING))
 ```
 
-`ReviewModel.canApprove` is a second gate on top of `ReviewPolicy`: no refusals, a positive
-amount, a recipient, an intent hash and a valid signature index. `SigningSteps.of(stage,
-approvals, threshold, builtBy, failedReason, minedHeight)` gives the progress steps. Both are
-covered by `ScreenModelsTest`.
+- Everything on the screen comes from the PCZT decoded on this phone (`SignerTxViewData`) or
+  from the stored vault; the request contributes only ids and the requester's slot.
+- `SignerReviewMapping` can only add refusals (for example a vault threshold outside
+  `2..participants`); it never removes one. `approveSignerRequest` re-runs `ReviewPolicy` and the
+  intent-hash check before the share is used, as before.
+- Refused: no Approve button; the reasons and every unknown output are listed in the red card.
+- Warnings (high fee, missing sighash, recipient not in the output list) sit in a yellow card
+  above the checks; they never block.
+- Outputs are one line each (`payment · 1.2500 ZEC · 9c4e51…5642aa`); a line the mapping cannot
+  parse is shown verbatim.
+- Addresses are drawn whole. Line breaks fall only between 4-character groups of the middle,
+  never inside the strong first and last 6. The drawn text carries zero-width break points, so
+  it is not selectable; copying goes through explicit Copy actions that use the original string.
+
+`SigningSteps.of(stage, approvals, threshold, builtBy, failedReason, minedHeight)` gives the
+progress steps. Covered by `ScreenModelsTest` and `SignerReviewMappingTest`.
+
+## Screens as rendered
+
+Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi) from the real
+`MainActivity` and screen builders with a seeded test vault, not captured on a phone.
+
+| Home | Review | Review, refused | Welcome |
+|---|---|---|---|
+| ![Home](screenshots/home.png) | ![Review](screenshots/review.png) | ![Refused](screenshots/review-refused.png) | ![Welcome](screenshots/welcome.png) |
 
 ## Porting status
 
-- Done: tokens, fonts, drawables and theme in `res/`; `FrostUi` and `FrostFormat` compiled
-  against Android 14 and androidx.core, with `ReviewScreen`, `ProgressScreen` and `ScreenModels`; `FrostFormatTest` and `ScreenModelsTest` pass (13 tests); resources link with
-  `aapt2` against Material 1.12 and AppCompat 1.7.
-- Not done: `MainActivity` still paints its own colours in code (`#151515`, `#D9A94E`, …). Those
-  call sites should move to `FrostUi`/`fw_*`, screen by screen, starting with the review screen.
-  `MainActivity.kt` was not in the repository when this was written (see `.gitignore` fix), so
-  that work has to happen where the source lives.
+- Done: tokens, fonts (Geist, Geist Mono; Manrope removed), drawables and theme in `res/`.
+  `MainActivity` takes every colour from `fw_*` resources; its shared helpers (`text`, `card`,
+  `primary`, `secondary`, `input`, `chip`, `sectionLabel`, tab bar, busy overlay) follow the
+  design, so every screen picks it up. All-caps micro labels became sentence case, and text is
+  never smaller than 12 sp. Home: balance in Geist Mono, whole address with strong ends,
+  floating pill tab bar. Signer review: `ReviewScreen`.
+- Not done: `ProgressScreen` is built but not wired (the initiator flow still uses
+  `showBroadcast`/`showSent`); Send, Receive, Invoice and onboarding keep their old layouts with
+  the new styling; the light theme (`Theme.FrostWallet.Light`) is defined but not applied.

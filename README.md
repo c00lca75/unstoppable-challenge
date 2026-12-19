@@ -74,6 +74,14 @@ Trust boundaries: the relay is untrusted for content (requests are encrypted wit
 
 Monochrome dark UI, Geist with Geist Mono for every number, pill buttons, review-first screens. Tokens, components and screen decisions: `docs/design/DESIGN_SYSTEM.md`; Android factories in `ui/FrostUi.kt`.
 
+<p>
+<img src="docs/design/screenshots/home.png" width="240" alt="Home">
+<img src="docs/design/screenshots/review.png" width="240" alt="Signer review">
+<img src="docs/design/screenshots/review-refused.png" width="240" alt="Signer review, refused">
+</p>
+
+Rendered with Robolectric from the app code and a seeded test vault, not phone captures.
+
 ## Security model in one paragraph
 
 Each slot in a vault is bound to an Ed25519 device identity; DKG and signing messages are signed and checked against the roster. A signing request carries the PCZT encrypted to the room; the signer decrypts it, derives the intent (outputs, amounts, fee, memo, change, unknown outputs) locally, compares the intent hash with the request, and only then signs a FROST package whose message equals the inspected sighash. Approvals are memory-only and single-use. Request and session ids are burned durably before a share is published. The wrap secret that decrypts shares is sealed by an Android Keystore key that demands biometric or device-credential authentication on every use (API 30+).

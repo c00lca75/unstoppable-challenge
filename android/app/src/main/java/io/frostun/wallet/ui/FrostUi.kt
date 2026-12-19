@@ -95,16 +95,24 @@ object FrostUi {
             sb.setSpan(ForegroundColorSpan(c), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (bold) sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        // Lines may break only between groups of the middle, never inside the
+        // strong ends: the six characters people compare stay on one line.
         add(h, strong, true)
-        add(m, weak, false)
+        if (m.isNotEmpty()) add(FrostFormat.BREAK + FrostFormat.breakable(m) + FrostFormat.BREAK, weak, false)
         add(t, strong, true)
         return sb
     }
 
+    /**
+     * Whole address, strong ends. Not selectable: the drawn text carries
+     * zero-width break points, so copying must go through an explicit Copy
+     * action that uses the original string. TalkBack gets the plain address.
+     */
     fun addressText(ctx: Context, address: String, head: Int = 6, tail: Int = 6): TextView =
         monoText(ctx, addressSpan(ctx, address, head, tail)).apply {
             setLineSpacing(0f, 1.45f)
-            setTextIsSelectable(true)
+            setTextIsSelectable(false)
+            contentDescription = address.trim()
         }
 
     // ---- buttons ----------------------------------------------------------
@@ -150,7 +158,7 @@ object FrostUi {
 
     // ---- containers -------------------------------------------------------
 
-    enum class CardStyle { PLAIN, MUTED, DANGER }
+    enum class CardStyle { PLAIN, MUTED, WARNING, DANGER }
 
     fun card(ctx: Context, style: CardStyle = CardStyle.PLAIN): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
@@ -158,6 +166,7 @@ object FrostUi {
             when (style) {
                 CardStyle.PLAIN -> R.drawable.fw_card
                 CardStyle.MUTED -> R.drawable.fw_card_muted
+                CardStyle.WARNING -> R.drawable.fw_card_warning
                 CardStyle.DANGER -> R.drawable.fw_card_danger
             }
         )

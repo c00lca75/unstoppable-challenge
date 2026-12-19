@@ -8,20 +8,21 @@ package io.frostun.wallet.ui
 
 /** What the signer sees before approving. Built from the locally inspected PCZT, never from the request. */
 data class ReviewModel(
-    /** Who asked, e.g. "Director"; null when this phone built the payment. */
+    /** Who asked, e.g. "Participant 01 · Director"; null when this phone built the payment. */
     val requester: String?,
     /** Requester's device fingerprint, hex; grouped for display. */
     val requesterFingerprint: String?,
     val amountZat: Long,
-    /** Full recipient address; drawn whole with strong ends. */
+    /** Full recipient (address or raw receiver hex); drawn whole with strong ends. */
     val recipient: String,
-    /** "Orchard address", "Ironwood address", … */
+    /** "Orchard receiver", "Unified address", … */
     val recipientKind: String,
-    /** Decrypted memo; null when there is none, "" is an empty memo. */
+    /** Decrypted memo; null when there is none. */
     val memo: String?,
     val network: String,
     val feeZat: Long,
-    val changeZat: Long,
+    /** Value going back to the vault; null when the inspector did not report it. */
+    val changeZat: Long?,
     val spendCount: Int,
     val pool: String,
     val paymentOutputs: Int,
@@ -29,20 +30,29 @@ data class ReviewModel(
     /** What this phone verified, one line each. Shown only when nothing is refused. */
     val checks: List<String>,
     val intentHashHex: String,
-    /** This signature's position, e.g. 1 of 2. */
-    val signatureIndex: Int,
+    /** Signatures needed, and how many participants the vault has. */
     val threshold: Int,
+    val participants: Int,
     /** Reasons this phone refuses to sign (unknown output, mainnet, mismatch…). Non-empty = no Approve. */
     val refusals: List<String> = emptyList(),
+    /** Shown above the buttons; they never block approval. */
+    val warnings: List<String> = emptyList(),
+    /** One line per output, e.g. "payment · 1.2500 ZEC · Orchard · 9c4e51…5642aa". */
+    val outputs: List<String> = emptyList(),
+    /** Outputs the inspector could not classify, verbatim; shown inside the refusal. */
+    val unknownOutputs: List<String> = emptyList(),
+    /** Request id, session, keys: label to value, for the "Technical details" card. */
+    val technical: List<Pair<String, String>> = emptyList(),
 ) {
     val canApprove: Boolean
         get() = refusals.isEmpty() && amountZat > 0 && recipient.isNotBlank() &&
-            intentHashHex.isNotBlank() && threshold >= 2 && signatureIndex in 1..threshold
+            intentHashHex.isNotBlank() && threshold >= 2 && threshold <= participants
 
-    val signatureLabel: String get() = "signature $signatureIndex of $threshold"
+    val signatureLabel: String get() = "$threshold of $participants"
 
     val outputsLabel: String
         get() {
+            if (paymentOutputs == 0 && changeOutputs == 0) return "not reported"
             val pay = if (paymentOutputs == 1) "1 payment" else "$paymentOutputs payments"
             return when (changeOutputs) {
                 0 -> pay
@@ -51,7 +61,14 @@ data class ReviewModel(
             }
         }
 
-    val spendsLabel: String get() = (if (spendCount == 1) "1 note" else "$spendCount notes") + " · $pool"
+    val spendsLabel: String get() = if (spendCount == 1) "1 note" else "$spendCount notes"
+
+    val changeLabel: String
+        get() = when {
+            changeOutputs == 0 -> "none"
+            changeZat == null -> "to the vault address"
+            else -> FrostFormat.zec(changeZat) + " ZEC"
+        }
 
     /** Short intent hash for the footer: first and last 8 hex digits, grouped. */
     val intentShort: String

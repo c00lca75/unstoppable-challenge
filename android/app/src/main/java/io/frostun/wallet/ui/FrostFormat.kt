@@ -52,6 +52,18 @@ object FrostFormat {
      * drawn strong and the middle weak. People compare the ends; the full
      * address is always shown. Short addresses come back whole as the head.
      */
+    /** Zero-width space: a line-break opportunity that draws nothing. */
+    const val BREAK = '\u200B'
+
+    /**
+     * [s] with a [BREAK] after every [every] characters, so a long hex run wraps
+     * at a group edge. Display only: never copy the result as an address.
+     */
+    fun breakable(s: String, every: Int = 4): String {
+        require(every > 0) { "every must be positive" }
+        return s.chunked(every).joinToString(BREAK.toString())
+    }
+
     fun addressParts(address: String, head: Int = 6, tail: Int = 6): Triple<String, String, String> {
         val a = address.trim()
         if (a.length <= head + tail) return Triple(a, "", "")

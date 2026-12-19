@@ -17,9 +17,10 @@ import io.frostun.wallet.R
  * "Review payment" (canvas artboard Review): the signer's last look before
  * its share is used.
  *
- * Layout: header (back, title, "signature 1 of 2") · requester · exact amount ·
- * recipient card (full address, strong ends, memo) · details card · either
- * "Checked on this phone" or a red refusal card · bottom bar.
+ * Layout: header (back, title, "2 of 3") · requester · exact amount ·
+ * recipient card (full receiver, strong ends, memo) · details card · warnings ·
+ * either "Checked on this phone" or a red refusal card · outputs · technical
+ * details · irreversibility note · bottom bar.
  * When [ReviewModel.canApprove] is false there is no Approve button at all:
  * the only action is Reject.
  */
@@ -31,6 +32,7 @@ object ReviewScreen {
         onBack: () -> Unit,
         onReject: () -> Unit,
         onApprove: () -> Unit,
+        footnote: String? = null,
     ): View {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -72,10 +74,23 @@ object ReviewScreen {
         val details = FrostUi.card(ctx)
         details.addView(FrostUi.detailRow(ctx, "Network", m.network))
         details.addView(FrostUi.detailRow(ctx, "Fee", FrostFormat.zec(m.feeZat) + " ZEC"))
-        details.addView(FrostUi.detailRow(ctx, "Change to vault", FrostFormat.zec(m.changeZat) + " ZEC"))
+        details.addView(FrostUi.detailRow(ctx, "Change to vault", m.changeLabel))
+        details.addView(FrostUi.detailRow(ctx, "Pool", m.pool))
         details.addView(FrostUi.detailRow(ctx, "Spends", m.spendsLabel))
         details.addView(FrostUi.detailRow(ctx, "Outputs", m.outputsLabel))
         content.addView(details, lp(ctx, top = 10f))
+
+        // Warnings never block, but they sit above the decision.
+        if (m.warnings.isNotEmpty()) {
+            val warn = FrostUi.card(ctx, FrostUi.CardStyle.WARNING)
+            warn.addView(FrostUi.body(ctx, "Look closer").apply {
+                typeface = FrostUi.sansSemibold(ctx)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(FrostUi.color(ctx, R.color.fw_yellow))
+            })
+            for (w in m.warnings) warn.addView(FrostUi.body(ctx, w).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) }, lp(ctx, top = 5f))
+            content.addView(warn, lp(ctx, top = 10f))
+        }
 
         // Checks or refusal
         if (m.canApprove) {
@@ -95,8 +110,32 @@ object ReviewScreen {
             })
             val reasons = m.refusals.ifEmpty { listOf("The request is incomplete.") }
             for (r in reasons) refuse.addView(FrostUi.body(ctx, r).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) }, lp(ctx, top = 6f))
+            for (u in m.unknownOutputs) refuse.addView(FrostUi.monoText(ctx, u, 11f).apply {
+                setTextColor(FrostUi.color(ctx, R.color.fw_red))
+            }, lp(ctx, top = 6f))
             content.addView(refuse, lp(ctx, top = 10f))
         }
+
+        // Every output, as decoded here.
+        if (m.outputs.isNotEmpty()) {
+            val outs = FrostUi.card(ctx)
+            outs.addView(FrostUi.caption(ctx, "Outputs \u00b7 ${m.outputs.size}"))
+            m.outputs.forEachIndexed { i, o ->
+                outs.addView(FrostUi.monoText(ctx, "${i + 1}. $o", 12f, secondary = true), lp(ctx, top = 6f))
+            }
+            content.addView(outs, lp(ctx, top = 10f))
+        }
+
+        if (m.technical.isNotEmpty()) {
+            val tech = FrostUi.card(ctx)
+            tech.addView(FrostUi.caption(ctx, "Technical details"))
+            for ((k, v) in m.technical) tech.addView(FrostUi.detailRow(ctx, k, v).apply {
+                (getChildAt(1) as? TextView)?.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            })
+            content.addView(tech, lp(ctx, top = 10f))
+        }
+
+        if (footnote != null) content.addView(FrostUi.caption(ctx, footnote), lp(ctx, top = 14f))
 
         root.addView(bottomBar(ctx, m, onReject, onApprove), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         return root
@@ -130,11 +169,10 @@ object ReviewScreen {
             background = GradientDrawable().apply { setColor(FrostUi.color(ctx, R.color.fw_bg)) }
             if (m.canApprove) {
                 addView(FrostUi.secondaryButton(ctx, "Reject") { onReject() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(FrostUi.primaryButton(ctx, "Approve with PIN") { onApprove() },
+                addView(FrostUi.primaryButton(ctx, "Approve and sign") { onApprove() },
                     LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f).apply { marginStart = FrostUi.dp(ctx, 10f) })
             } else {
-                val who = m.requester ?: "the coordinator"
-                addView(FrostUi.primaryButton(ctx, "Reject and tell $who") { onReject() },
+                addView(FrostUi.primaryButton(ctx, "Reject request") { onReject() },
                     LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
         }

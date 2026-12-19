@@ -7,13 +7,13 @@ import org.junit.Test
 
 class ScreenModelsTest {
 
-    private fun model(refusals: List<String> = emptyList(), amount: Long = 125_000_000, index: Int = 1) = ReviewModel(
+    private fun model(refusals: List<String> = emptyList(), amount: Long = 125_000_000, threshold: Int = 2) = ReviewModel(
         requester = "Director", requesterFingerprint = "7f3a19c288d04b1e",
         amountZat = amount, recipient = "u1rk3v9mz2c0yq4wn7h8xg5q8e2rk", recipientKind = "Orchard address",
         memo = "INV-0043", network = "Zcash testnet \u00b7 NU6", feeZat = 10_000, changeZat = 422_990_000,
         spendCount = 2, pool = "Orchard", paymentOutputs = 1, changeOutputs = 1,
         checks = listOf("Every output decoded"), intentHashHex = "9c4e51b0aa11bb22cc33dd4477d3a1d0",
-        signatureIndex = index, threshold = 2, refusals = refusals,
+        threshold = threshold, participants = 3, refusals = refusals,
     )
 
     @Test
@@ -21,18 +21,23 @@ class ScreenModelsTest {
         assertTrue(model().canApprove)
         assertFalse(model(refusals = listOf("Output 3 is under an unknown key")).canApprove)
         assertFalse(model(amount = 0).canApprove)
-        assertFalse(model(index = 3).canApprove)
+        assertFalse(model(threshold = 4).canApprove)
+        assertFalse(model(threshold = 1).canApprove)
     }
 
     @Test
     fun labels() {
         val m = model()
-        assertEquals("signature 1 of 2", m.signatureLabel)
+        assertEquals("2 of 3", m.signatureLabel)
         assertEquals("1 payment + 1 change", m.outputsLabel)
-        assertEquals("2 notes \u00b7 Orchard", m.spendsLabel)
+        assertEquals("2 notes", m.spendsLabel)
         assertEquals("9c4e 51b0 \u2026 77d3 a1d0", m.intentShort)
         assertEquals("1 payment", m.copy(changeOutputs = 0).outputsLabel)
-        assertEquals("1 note \u00b7 Orchard", m.copy(spendCount = 1).spendsLabel)
+        assertEquals("not reported", m.copy(paymentOutputs = 0, changeOutputs = 0).outputsLabel)
+        assertEquals("1 note", m.copy(spendCount = 1).spendsLabel)
+        assertEquals("4.2299 ZEC", m.changeLabel)
+        assertEquals("to the vault address", m.copy(changeZat = null).changeLabel)
+        assertEquals("none", m.copy(changeOutputs = 0).changeLabel)
     }
 
     @Test

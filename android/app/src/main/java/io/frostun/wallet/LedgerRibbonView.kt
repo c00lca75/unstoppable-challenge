@@ -15,7 +15,7 @@ import android.view.animation.LinearInterpolator
  */
 class LedgerRibbonView(context: Context) : View(context) {
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF2A2A2A.toInt()
+        color = 0xFF2A2B30.toInt()
         strokeWidth = 1f
     }
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -23,7 +23,7 @@ class LedgerRibbonView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFE8E2D6.toInt()
+        color = 0xFFF5F5F3.toInt()
     }
 
     private var phase = 0f
@@ -53,7 +53,7 @@ class LedgerRibbonView(context: Context) : View(context) {
         val start = (x - tail).coerceAtLeast(0f)
         trailPaint.shader = LinearGradient(
             start, y, x, y,
-            intArrayOf(0x00D9A94E, 0x55D9A94E, 0x00D9A94E),
+            intArrayOf(0x00F5F5F3, 0x55F5F5F3, 0x00F5F5F3),
             floatArrayOf(0f, 0.75f, 1f),
             Shader.TileMode.CLAMP,
         )

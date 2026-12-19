@@ -62,4 +62,11 @@ class FrostFormatTest {
         assertEquals(a, h + m + t)
         assertEquals(Triple("abc", "", ""), FrostFormat.addressParts("abc"))
     }
+
+    @Test
+    fun breakableInsertsZeroWidthSpaces() {
+        assertEquals("abcd\u200Befgh\u200Bij", FrostFormat.breakable("abcdefghij"))
+        assertEquals("", FrostFormat.breakable(""))
+        assertEquals("abcdefghij", FrostFormat.breakable("abcdefghij").replace("\u200B", ""))
+    }
 }
