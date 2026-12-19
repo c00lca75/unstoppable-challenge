@@ -187,6 +187,20 @@ unit, also used by Send) and `onEdit` (live checks on every keystroke).
   from History, Back returns to History; right after creating one, Back returns to the form
   (system Back now matches the arrow).
 
+Onboarding:
+
+- Welcome: one sentence on what the vault is, a yellow "Zcash testnet" chip, "Open vault" as
+  the only primary button when a vault exists, and the ways in as option rows (`optionRow`:
+  title, one line, chevron) in two groups. "Set up across phones" comes first because it is
+  the setup that gives a real threshold; "Set up on this phone" says it is for trying the app.
+- Set up on this phone: the four steps in a card, then a yellow card that says what the vault
+  will be able to do. Without the development option the other two shares are discarded, so the
+  vault can receive but no one can sign from it; the old text said only "cannot sign alone".
+  With the option, the card says this phone signs alone. "Set up across phones instead" sits
+  under the primary button.
+- Restore view-only: Paste, a multi-line mono field, a live "n / 192" counter, and the button
+  disabled until the key is 192 hex characters (spaces and line breaks are ignored).
+
 ## Screens as rendered
 
 Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi) from the real
@@ -200,9 +214,9 @@ Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi)
 |---|---|---|---|
 | ![Review](screenshots/review.png) | ![Refused](screenshots/review-refused.png) | ![Waiting](screenshots/progress-waiting.png) | ![Ready](screenshots/progress.png) |
 
-| Receive | Invoice |
-|---|---|
-| ![Receive](screenshots/receive.png) | ![Invoice](screenshots/invoice.png) |
+| Receive | Invoice | Welcome | Set up on this phone | Restore view-only |
+|---|---|---|---|---|
+| ![Receive](screenshots/receive.png) | ![Invoice](screenshots/invoice.png) | ![Welcome](screenshots/welcome.png) | ![Create](screenshots/create.png) | ![Restore](screenshots/restore.png) |
 
 The Send shots ran the address and amount checks through the real Rust core
 (`libfrost_core_prototype.so` built for the host with `--features wallet`, loaded through JNA).
@@ -216,7 +230,8 @@ The Send shots ran the address and amount checks through the real Rust core
   never smaller than 12 sp. Home: balance in Geist Mono, whole address with strong ends,
   floating pill tab bar. Send form: sections with inline actions, live checks and a disabled
   button that says why. Receive and Invoice: QR tile, whole address or link, inline Copy, Share.
+  Welcome as option rows; Set up on this phone and Restore view-only as checked forms.
   Signer's and sender's review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
-- Not done: onboarding (welcome, create, distributed setup, restore), History and Settings keep
+- Not done: distributed setup and distributed signing, History, Settings and the roster keep
   their old layouts with the new styling; the light theme (`Theme.FrostWallet.Light`) is
   defined but not applied.

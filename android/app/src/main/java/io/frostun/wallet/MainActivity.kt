@@ -217,50 +217,99 @@ class MainActivity : AppCompatActivity() {
         }
         val threshold = acc?.threshold ?: 2
         val holdsEnough = acc != null && localSignerCount >= threshold
+        val n = acc?.participants?.size ?: 3
         render(page(back = false, title = "Frost Wallet") {
-            addView(text("Shared treasury · FROST threshold", 15f, MUTED))
-            addView(spacer(18))
-            addView(card {
-                addView(text("Spending is authorized by a FROST group key. No device ever holds the full spending key.", 13f, MUTED))
-                addView(spacer(8))
-                addView(text("Network: Zcash testnet · all funds are test-only.", 13f, WARN))
+            addView(text(
+                "A shared Zcash vault. Any $threshold of $n phones sign a payment together; no phone can alone.",
+                15f, MUTED,
+            ))
+            addView(spacer(12))
+            addView(TextView(this@MainActivity).apply {
+                text = "Zcash testnet \u00b7 test funds only"
+                textSize = 12f
+                typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_medium)
+                setTextColor(WARN)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setBackgroundResource(R.drawable.fw_chip)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
             })
-            addView(spacer(16))
-            addView(card {
-                addView(text("How it works", 13f, MUTED, bold = true))
-                addView(spacer(6))
-                addView(text(
-                    if (holdsEnough) {
-                        "This device holds $localSignerCount of ${acc!!.participants.size} signing " +
-                            "shares (threshold $threshold), so it can authorize a payment alone. " +
-                            "That is a demo setup, not a distributed vault."
-                    } else {
-                        "Each participant holds one share. Any $threshold can approve a payment; " +
-                            "a device holding fewer than $threshold shares cannot move the money alone."
-                    },
-                    12f,
-                    if (holdsEnough) WARN else TEXT,
-                ))
-                addView(spacer(10))
-                addView(secondary("Learn more") { showHowItWorks() })
-            })
-            addView(spacer(20))
+            addView(spacer(24))
+            if (holdsEnough) {
+                addView(noticeCard(R.drawable.fw_card_warning) {
+                    addView(text(
+                        "This phone holds $localSignerCount of ${acc!!.participants.size} signing shares " +
+                            "(threshold $threshold), so it can authorize a payment alone. " +
+                            "That is a demo setup, not a distributed vault.",
+                        13f, TEXT,
+                    ))
+                })
+                addView(spacer(16))
+            }
             if (has) {
                 addView(primary("Open vault") { showDashboard() })
-                addView(spacer(10))
+                addView(spacer(28))
             }
-            // One main action per screen: with a vault present, creating another is secondary.
-            addView(if (has) secondary("Create another vault") { showCreate() } else primary("Create shared vault") { showCreate() })
+            addView(sectionLabel(if (has) "Another vault" else "Start a vault"))
             addView(spacer(10))
-            addView(secondary("Join with participant backup") { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) })
+            addView(optionRow(
+                "Set up across phones",
+                "Each phone makes its own share. The relay sees only ciphertext.",
+            ) { showDistributed() })
+            addView(optionRow(
+                "Set up on this phone",
+                "The key ceremony runs here. For trying the app.",
+            ) { showCreate() })
+            addView(spacer(16))
+            addView(sectionLabel("Join or restore"))
             addView(spacer(10))
-            addView(secondary("Distributed DKG (3 devices)") { showDistributed() })
-            addView(spacer(10))
-            addView(secondary("Restore view-only (FVK)") { showRestore() })
-            addView(spacer(24))
-            addView(text("Server: ${store.account?.server ?: DEFAULT_SERVER}", 11f, MUTED))
+            addView(optionRow(
+                "Join with a participant backup",
+                "Import a share that was exported with a passphrase.",
+            ) { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) })
+            addView(optionRow(
+                "Restore view-only",
+                "Balance and history from the viewing key. Cannot sign.",
+            ) { showRestore() })
+            addView(spacer(6))
+            addView(inlineAction("How it works", "How Frost Wallet works") { showHowItWorks() }.apply {
+                setPadding(0, dp(10), dp(12), dp(10))
+            })
+            addView(spacer(18))
+            addView(text("Server ${store.account?.server ?: DEFAULT_SERVER}", 12f, MUTED, mono = true))
         })
     }
+
+    /** A tappable card row: title, one line of detail, chevron. */
+    private fun optionRow(title: String, detail: String, onClick: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.fw_card)
+            setPadding(dp(16), dp(14), dp(12), dp(14))
+            clipToOutline = true
+            val ripple = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+            foreground = androidx.core.content.ContextCompat.getDrawable(this@MainActivity, ripple.resourceId)
+            contentDescription = "$title. $detail"
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text(title, 15f, TEXT, bold = true))
+                addView(spacer(2))
+                addView(text(detail, 13f, MUTED))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.fw_back_24)
+                rotation = 180f
+                imageTintList = android.content.res.ColorStateList.valueOf(MUTED)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { leftMargin = dp(8) })
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10) }
+        }
 
     // ---------- state cache, sync UX, friendly errors ----------
 
@@ -692,33 +741,55 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCreate() {
         currentScreen = "create"
+        val shareNote = text("", 13f, TEXT)
         val cosigner = CheckBox(this).apply {
-            text = "DEV ONLY: keep a second participant share on this device"
+            text = "Keep a second share on this phone (development only)"
             isChecked = false
             setTextColor(TEXT)
-            textSize = 13f
+            textSize = 14f
+            typeface = sans(false)
+            buttonTintList = android.content.res.ColorStateList.valueOf(ACCENT)
         }
-        render(page(title = "Create shared vault") {
-            addView(text("A real 2-of-3 DKG runs in Rust (RedPallas / Pallas-Blake2b). Each participant gets an independent share bound to the group Orchard key.", 13f, MUTED))
-            addView(spacer(14))
-            addView(card {
-                addView(text("What happens", 13f, TEXT, bold = true))
-                addView(spacer(6))
-                addView(text("1. DKG ceremony (3 participants, threshold 2)\n2. Orchard viewing material (nk, rivk) and FVK\n3. View-only wallet opened against testnet lightwalletd\n4. Shares sealed with Android Keystore at rest", 12f, MUTED))
-            })
-            addView(spacer(12))
-            addView(cosigner)
-            addView(spacer(6))
+        val updateNote: () -> Unit = {
+            shareNote.text = if (cosigner.isChecked) {
+                "This phone will keep 2 of the 3 shares, so it signs alone. The third share is " +
+                    "discarded. A demo shortcut, not a shared vault."
+            } else {
+                "This phone keeps one share; the other two are discarded. A vault made this way " +
+                    "receives and shows its balance, but no one can sign a payment from it. For a " +
+                    "vault that signs, set up across phones."
+            }
+        }
+        cosigner.setOnCheckedChangeListener { _, _ -> updateNote() }
+        updateNote()
+        render(page(title = "Set up on this phone") {
             addView(text(
-                "One share per device by default: the other generated demo shares are not " +
-                    "saved, so this device can receive but cannot sign alone. Use " +
-                    "Distributed DKG to involve other devices. The dev option keeps a second " +
-                    "share here, so this device reaches the threshold and can sign by itself — " +
-                    "a demo shortcut, not a distributed vault.",
-                11f, MUTED,
+                "A 2-of-3 FROST key ceremony (RedPallas) runs here, in Rust. It makes three shares " +
+                    "bound to one Orchard key.",
+                14f, MUTED,
             ))
             addView(spacer(18))
-            addView(primary("Run DKG and create vault") {
+            addView(noticeCard(R.drawable.fw_card) {
+                listOf(
+                    "Key ceremony: 3 participants, any 2 sign",
+                    "Viewing key and address from the group key",
+                    "View-only wallet opened on testnet lightwalletd",
+                    "This phone's share sealed with the device lock",
+                ).forEachIndexed { i, step ->
+                    if (i > 0) addView(spacer(10))
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        addView(text("${i + 1}", 13f, MUTED, mono = true), LinearLayout.LayoutParams(dp(22), ViewGroup.LayoutParams.WRAP_CONTENT))
+                        addView(text(step, 14f, TEXT), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    })
+                }
+            })
+            addView(spacer(14))
+            addView(noticeCard(R.drawable.fw_card_warning) { addView(shareNote) })
+            addView(spacer(14))
+            addView(cosigner)
+            addView(spacer(22))
+            addView(primary("Create vault") {
                 if (store.hasWallet()) {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Replace existing vault?")
@@ -735,6 +806,8 @@ class MainActivity : AppCompatActivity() {
                     createVault(cosigner.isChecked)
                 }
             })
+            addView(spacer(10))
+            addView(secondary("Set up across phones instead") { showDistributed() })
         })
     }
 
@@ -943,15 +1016,62 @@ class MainActivity : AppCompatActivity() {
 
     private fun showRestore() {
         currentScreen = "restore"
-        val fvk = input("Orchard FVK (hex, 192 chars)", mono = true)
+        val fvk = input("96-byte key in hex", mono = true).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            contentDescription = "Full viewing key"
+        }
+        val count = text("0 / $FVK_HEX_CHARS", 12f, MUTED, mono = true)
+        val reasonLine = text("", 13f, MUTED).apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        var restoreButton: View? = null
+        fun keyHex(): String = fvk.text.toString().filterNot { it.isWhitespace() }
+        fun blockedReason(): String? {
+            val h = keyHex()
+            return when {
+                h.isEmpty() -> "Paste the vault's full viewing key"
+                !h.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } -> "The key has characters that are not hex"
+                h.length != FVK_HEX_CHARS -> "The key is ${h.length} of $FVK_HEX_CHARS hex characters"
+                else -> null
+            }
+        }
+        val update: () -> Unit = {
+            count.text = "${keyHex().length} / $FVK_HEX_CHARS"
+            val reason = blockedReason()
+            reasonLine.text = reason ?: ""
+            reasonLine.visibility = if (reason == null) View.GONE else View.VISIBLE
+            restoreButton?.isEnabled = reason == null
+        }
+        onEdit(fvk, onChange = update)
         render(page(title = "Restore view-only") {
-            addView(text("Restore the shared vault's Orchard full viewing key. This grants viewing only — sending still requires the threshold of FROST shares.", 13f, MUTED))
-            addView(spacer(12))
+            addView(text(
+                "Restore the vault's Orchard full viewing key. This phone will see the balance and " +
+                    "history; sending still needs the threshold of signing shares.",
+                14f, MUTED,
+            ))
+            addView(spacer(20))
+            addView(rowBetween(
+                sectionLabel("Full viewing key"),
+                inlineAction(L.t("paste"), "Paste the full viewing key") {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                    if (clip.isNotBlank()) fvk.setText(clip.trim())
+                },
+            ))
+            addView(spacer(8))
             addView(fvk)
-            addView(spacer(12))
-            addView(primary("Restore") {
-                val hex = fvk.text.toString().trim()
-                if (hex.length != 192) { toast("FVK must be 96 bytes hex"); return@primary }
+            addView(spacer(6))
+            addView(count)
+            addView(spacer(22))
+            addView(reasonLine)
+            addView(spacer(8))
+            restoreButton = primary("Restore view-only") {
+                if (blockedReason() != null) { update(); return@primary }
+                val hex = keyHex()
                 val server = store.account?.server ?: DEFAULT_SERVER
                 val run: () -> Unit = {
                     status = null
@@ -994,8 +1114,10 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     run()
                 }
-            })
+            }
+            addView(restoreButton)
         })
+        update()
     }
 
     private fun onBackupPicked(uri: Uri) {
@@ -4585,6 +4707,8 @@ class MainActivity : AppCompatActivity() {
         const val SEND_FEE_ESTIMATE_ZAT = 10_000L
         /** Invoice notes are kept short so the ZIP-321 link still fits a QR code. */
         const val INVOICE_MEMO_MAX_CHARS = 64
+        /** An Orchard full viewing key is 96 bytes. */
+        const val FVK_HEX_CHARS = 192
     }
 
     // Design tokens: fw_* colours (res/values/colors.xml, docs/design/DESIGN_SYSTEM.md).
