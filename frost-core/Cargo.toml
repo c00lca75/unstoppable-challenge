@@ -1,0 +1,101 @@
+[package]
+name = "frost-core-prototype"
+version = "0.1.0"
+edition = "2021"
+description = "Isolated 2-of-3 Orchard RedPallas FROST shared-wallet prototype (research, not for real funds)"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[features]
+# The Android wallet layer: lightwalletd sync, wallet DB, PCZT proposal.
+wallet = [
+    "dep:zcash_client_backend",
+    "dep:zcash_client_sqlite",
+    "dep:zcash_keys",
+    "dep:zcash_protocol",
+    "dep:zcash_primitives",
+    "dep:tokio",
+    "dep:async-trait",
+    "dep:rusqlite",
+    "dep:tonic",
+    "dep:argon2",
+    "dep:chacha20poly1305",
+    "dep:rustls",
+    "dep:x25519-dalek",
+    "dep:hkdf",
+]
+
+[dependencies]
+# ZIP-312 RedPallas ciphersuite + DKG (mainnet-proven lineage used by zec-multisig)
+reddsa = { version = "0.5.2", features = ["frost"] }
+frost-core = "3"
+frost-rerandomized = "3"
+# Orchard keys / pczt types and the Pallas field
+orchard = { version = "0.16", default-features = false, features = ["std", "zeroize", "circuit"] }
+ff = "0.14"
+# The exact PCZT crate revision the pinned Unstoppable SDK resolves (see research).
+# Serialization feature is provided by zcash_primitives? No: pczt carries its own.
+pczt = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b", features = ["orchard", "signer", "prover", "tx-extractor"] }
+rand = "0.8"
+rand10 = { package = "rand", version = "0.10", features = ["sys_rng"] }
+rand_core = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uniffi = { version = "0.28", features = ["cli"] }
+
+hex = { version = "0.4", features = ["serde"] }
+thiserror = "1"
+zeroize = { version = "1", features = ["derive"] }
+# SHA-256 for the canonical transaction intent, envelope and roster digests.
+# Formerly only pulled in by the `wallet` feature; the signer-side review path
+# (`intent.rs`) is not optional, so the dependency is now unconditional.
+# Version unchanged.
+sha2 = "0.10"
+# Per-device Ed25519 identity (relay envelopes, DKG invites, roster binding).
+# NOT the FROST share: this key authorises *messages*, never funds, and is stored
+# separately from the share. Justification for the new dependency:
+#   - the repo had no plain Ed25519 implementation (`reddsa` is RedDSA over
+#     jubjub/Pallas, not RFC 8032; `ed25519-zebra` is not in Cargo.lock either);
+#   - ed25519-dalek 2.2.0 is already vendored in the local registry and reuses
+#     `curve25519-dalek 4.1.3` and `zeroize`, both already in Cargo.lock;
+#   - it is the implementation used by the wider Zcash/Rust ecosystem.
+# No existing crypto version is changed. Cargo.lock will gain `ed25519-dalek`
+# and `signature` on the next build (the lock could not be regenerated here).
+ed25519-dalek = "2"
+
+
+# --- wallet layer (feature "wallet", Android) ---
+# Same librustzcash revision that supplies `pczt`, so the wallet DB, PCZT and
+# FROST signing all speak the exact same transaction format.
+zcash_client_backend = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b", optional = true, features = ["orchard", "pczt", "sync", "lightwalletd-tonic-transport", "lightwalletd-tonic-tls-webpki-roots"] }
+zcash_client_sqlite = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b", optional = true, features = ["orchard", "transparent-inputs", "serde"] }
+zcash_keys = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b", optional = true, features = ["orchard", "unstable-frost"] }
+zcash_protocol = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b", optional = true }
+zcash_primitives = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b", optional = true }
+tokio = { version = "1", optional = true, features = ["rt-multi-thread"] }
+async-trait = { version = "0.1", optional = true }
+rusqlite = { version = "0.37", optional = true }
+tonic = { version = "0.14", optional = true, default-features = false, features = ["transport", "tls-webpki-roots"] }
+argon2 = { version = "0.5", optional = true }
+chacha20poly1305 = { version = "0.10", optional = true, features = ["std"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
+x25519-dalek = { version = "2", optional = true, features = ["static_secrets"] }
+hkdf = { version = "0.12", optional = true }
+
+[dev-dependencies]
+# Tests use the transaction/zip-244 helpers directly.
+zcash_primitives = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b" }
+zcash_protocol = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b" }
+tempfile = "3"
+hex = "0.4"
+
+pczt = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b", features = ["orchard", "signer", "prover", "tx-extractor"] }
+
+[[example]]
+name = "wallet_smoke"
+required-features = ["wallet"]
+
+[[bin]]
+name = "zkf-relay"
+required-features = ["wallet"]

@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Frost Wallet</string>
+    <string name="title">Frost Wallet</string>
+    <string name="subtitle">Shared treasury · FROST threshold · testnet</string>
+    <string name="run_dkg">1 · Run DKG (2-of-3)</string>
+    <string name="show_vault">2 · Derive Orchard view (address)</string>
+    <string name="run_sign">3 · FROST sign + verify (2 signers)</string>
+    <string name="idle">Ready. All cryptography runs in Rust via UniFFI.</string>
+</resources>

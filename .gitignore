@@ -1,0 +1,43 @@
+# Rust
+target/
+frost-core/target/
+**/*.rs.bk
+
+# Android / Gradle
+.gradle/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/bindgen_tmp/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Native artifacts (rebuild with android/build_native.sh)
+android/app/src/main/jniLibs/**/*.so
+
+# Old screenshots and APKs (evidence lives outside the repo)
+artifacts/
+
+# Secrets and runtime state
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+account.json
+device_identity.json
+roster.json
+*.db
+*.db-wal
+*.db-shm
+wallet/
+relay.log
+
+# OS / editors
+.DS_Store
+.idea/
+*.iml
+.vscode/
