@@ -47,6 +47,20 @@ Legend: **VERIFIED** — executed and observed; **PARTIAL** — built or partly 
 | Fresh bootstrap DKG on two devices | NOT VERIFIED in this session |
 | Full send: invoice → PCZT → review → approve → threshold sign → broadcast → confirmation | NOT VERIFIED in this session (an earlier session broadcast and mined a testnet tx; it has not been repeated after the security changes) |
 
+## Session 2 — 2026-12-19 (evening)
+
+| Check | Result |
+|---|---|
+| Fresh clone: `cargo test --features wallet --no-fail-fast` | VERIFIED — **84 passed, 0 failed** (after the fixture-path fix below) |
+| Android Kotlin sources in the repository | **NOT PRESENT** — `.gitignore` had `wallet/`, which matched `android/app/src/main/java/io/frostun/wallet/`. Fixed (`/wallet/`, `frost-core/wallet/`); the sources must be re-added from the working copy (`git add android/app/src`). |
+| Design system (`docs/design/DESIGN_SYSTEM.md`) | Tokens, Geist/Geist Mono, drawables, `Theme.FrostWallet` restyled; `ui/FrostUi.kt` + `ui/FrostFormat.kt` |
+| `aapt2 link` of `res/` against Material 1.12 / AppCompat 1.7 | VERIFIED |
+| `FrostUi.kt`, `FrostFormat.kt` compiled against Android 14 + androidx.core | VERIFIED (kotlinc, no Gradle/SDK here) |
+| `FrostFormatTest` (8 JVM tests) | VERIFIED — 8 passed |
+| `MainActivity` moved to the new components | NOT DONE — the file is not in the repository |
+
+Defect fixed: 12 Rust tests read fixtures from `/home/cabbit/...`; they now use `CARGO_MANIFEST_DIR/../<file>` (the `.bin` fixtures are in the repo root), and `ZKF_*` overrides still work. `route_b_verify` failed on a clean checkout before this. `route_d` also overwrote the checked-in `route-d-tx.bin` (whose txid `route_b_verify` pins) with a freshly proven transaction; it now writes to `CARGO_TARGET_TMPDIR`.
+
 ## Known gaps
 
 - **Identity is not in the share backup.** Restoring a share on a new device creates a new identity that does not match the roster slot. A re-admission flow is designed but not implemented; migration of identities is intentionally not attempted.

@@ -9,7 +9,7 @@ const EXPECTED_TXID: &str = "ded8dbbcd5cad0e693584f5f61ce145e74e9e17da08042a77e5
 #[test]
 fn route_b_independent_txid_matches() {
     let path = std::env::var("ZKF_TX")
-        .unwrap_or_else(|_| "/home/cabbit/Projects/frost-unstoppable/route-d-tx.bin".into());
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../route-d-tx.bin").into());
     let bytes = std::fs::read(&path).expect("read tx");
     eprintln!("[tx] {} bytes from {path}", bytes.len());
 

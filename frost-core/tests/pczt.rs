@@ -54,7 +54,7 @@ fn truncated_pczt_is_rejected() {
 #[test]
 fn real_wallet_pczt_has_a_real_spend_when_available() {
     let path = std::env::var("ZKF_REAL_PCZT").unwrap_or_else(|_| {
-        "/home/cabbit/Projects/frost-unstoppable/test-pczt.bin".to_string()
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt.bin").to_string()
     });
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("skip: no real PCZT at {path}");

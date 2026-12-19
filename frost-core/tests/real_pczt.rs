@@ -10,7 +10,7 @@
 #[test]
 fn route_c_split_sign_real_pczt() {
     let pczt_path = std::env::var("ZKF_PCZT_OUT")
-        .unwrap_or_else(|_| "/home/cabbit/Projects/frost-unstoppable/test-pczt.bin".into());
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt.bin").into());
     let ask_path =
         std::env::var("ZKF_ASK_OUT").unwrap_or_else(|_| "/tmp/opencode/zkf-ask-test.bin".into());
 

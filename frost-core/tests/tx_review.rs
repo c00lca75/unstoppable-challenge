@@ -220,7 +220,7 @@ fn own_spends_require_one_shared_randomizer() {
 #[test]
 fn foreign_vault_pczt_is_refused() {
     let path = std::env::var("ZKF_REAL_PCZT")
-        .unwrap_or_else(|_| "/home/cabbit/Projects/frost-unstoppable/test-pczt.bin".to_string());
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt.bin").to_string());
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("skip: no real PCZT at {path}");
         return;
@@ -238,7 +238,7 @@ fn foreign_vault_pczt_is_refused() {
 #[test]
 fn real_pczt_is_inspected_without_trusting_the_coordinator() {
     let path = std::env::var("ZKF_REAL_PCZT")
-        .unwrap_or_else(|_| "/home/cabbit/Projects/frost-unstoppable/test-pczt.bin".to_string());
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt.bin").to_string());
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("skip: no real PCZT at {path}");
         return;

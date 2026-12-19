@@ -1,6 +1,6 @@
 #[test]
 fn route_d_inspect_signed_pczt() {
-    let path = "/home/cabbit/Projects/frost-unstoppable/test-pczt-frost-signed.bin";
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt-frost-signed.bin");
     let Ok(bytes) = std::fs::read(path) else { eprintln!("skip"); return; };
     let info = frost_core_prototype::pczt::inspect_pczt(&bytes).expect("inspect");
     eprintln!("[inspect signed] actions={} spends={}", info.orchard_actions, info.spends.len());

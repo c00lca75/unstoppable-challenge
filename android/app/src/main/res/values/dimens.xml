@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="fw_screen_padding">20dp</dimen>
+    <dimen name="fw_gap">10dp</dimen>
+    <dimen name="fw_radius_card">18dp</dimen>
+    <dimen name="fw_radius_field">14dp</dimen>
+    <dimen name="fw_radius_sheet">24dp</dimen>
+    <dimen name="fw_button_height">52dp</dimen>
+    <dimen name="fw_button_height_small">38dp</dimen>
+    <dimen name="fw_nav_height">66dp</dimen>
+    <dimen name="fw_avatar">40dp</dimen>
+    <dimen name="fw_touch_min">44dp</dimen>
+    <dimen name="fw_text_balance">40sp</dimen>
+    <dimen name="fw_text_amount">38sp</dimen>
+    <dimen name="fw_text_title">28sp</dimen>
+    <dimen name="fw_text_body">15sp</dimen>
+    <dimen name="fw_text_caption">13sp</dimen>
+</resources>

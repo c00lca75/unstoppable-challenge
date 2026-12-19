@@ -1,0 +1,109 @@
+# Frost Wallet design system
+
+Interactive mock-up of the screens (dark / light, clickable): the "Frost Wallet redesign" canvas.
+
+The ideas come from the **Fold** wallet prototype: its monochrome surfaces, mono numerals,
+pill buttons, floating tab bar with a separate action button, step dots, blur-to-reveal
+secrets and addresses with strong ends. They were adapted to a threshold treasury. Fold's
+name, logo and copy are not used. Frost has its own mark: three dots, two filled, for
+"2 of 3".
+
+## Principles
+
+1. **Numbers are mono.** Every amount, address, hash, fingerprint and the PIN pad use Geist Mono
+   with tabular figures. Amounts are never rounded: `FrostFormat.zec` keeps all 8 decimals and
+   trims trailing zeros down to 4.
+2. **One bright thing per screen.** The primary action is the inverted pill: light on dark,
+   dark on light. Everything else is a surface (`s1`/`s2`) or text.
+3. **People compare the ends.** An address is always shown in full. The first and last 6
+   characters are strong and the middle is weak (`FrostUi.addressSpan`).
+4. **Security is shown in the interface, not only in the docs.** The review screen lists what
+   this phone checked. A refusal replaces the Approve button. The roster hash is read aloud
+   before the phone signs. Limits are stated: roles are app policy, the identity is not in the
+   backup yet, and the vault is testnet only.
+5. **Colour carries meaning only.** Green means received or checked, red means refused or
+   rejected, yellow means caution or testnet. Status never depends on hue alone: there is
+   always a word or an icon.
+
+## Tokens
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `fw_bg` | `#111214` | `#F7F7F5` | window |
+| `fw_s1` | `#191A1D` | `#FFFFFF` | cards, tab bar |
+| `fw_s2` | `#232428` | `#EEEEEB` | muted cards, chips, secondary button |
+| `fw_s3` | `#2A2B30` | `#E2E2DE` | disabled, inactive dots |
+| `fw_border` | `#303136` | `#DADAD6` | 1dp card stroke, dividers |
+| `fw_text` | `#F5F5F3` | `#17181B` | primary text |
+| `fw_text2` | `#92949A` | `#66696F` | secondary text (≥ 4.5:1 on `bg`) |
+| `fw_green` | `#5CC98B` | `#1F7A4D` | received, checks passed |
+| `fw_red` | `#F0716B` | `#C2362F` | refused, rejected, badges |
+| `fw_yellow` | `#E7C46B` | `#8A6100` | testnet, caution |
+| `fw_accent` / `fw_on_accent` | `#F5F5F3` / `#111214` | `#17181B` / `#FFFFFF` | primary pill, action button |
+
+Text on a red badge uses `fw_on_accent`, not white: white on `#F0716B` is 2.9:1.
+
+| Dimension | Value |
+|---|---|
+| Screen padding | 20dp |
+| Card radius | 18dp; field 14dp; sheet 24dp |
+| Button | 52dp pill (small: 38dp) |
+| Tab bar | 66dp pill, floating 16–18dp above the bottom, with a separate 66dp round action button |
+| Avatar / list icon | 40dp circle |
+| Touch target | ≥ 44dp |
+
+Type: Geist 400/500/600 (text), Geist Mono 400/500 (numbers). Both fonts are under the SIL OFL 1.1
+licence and cover Latin and Cyrillic, Kazakh letters included. The tenge sign `₸` is not in Geist
+and falls back to the system font. Sizes: balance 40sp, payment amount 38sp, screen title 28sp,
+body 15sp, caption 13sp, mono details 13sp.
+
+## Components (Android)
+
+All screens are built in code, so the components are factories in
+`android/app/src/main/java/io/frostun/wallet/ui/FrostUi.kt`:
+
+| Need | Call |
+|---|---|
+| Main action | `primaryButton(ctx, "Approve with PIN") { … }` |
+| Second action | `secondaryButton(ctx, "Reject") { … }` |
+| Row/banner action | `smallButton(ctx, "Review") { … }` |
+| Quiet action | `textButton(ctx, "Back up later") { … }` |
+| Card | `card(ctx)`, `card(ctx, CardStyle.MUTED)`, `card(ctx, CardStyle.DANGER)` |
+| Review line | `detailRow(ctx, "Fee", "0.0001 ZEC")` |
+| Amount | `amount(ctx, zat)`, which renders the exact value from zatoshi |
+| Address | `addressText(ctx, ua)`: full, selectable, ends strong |
+| Status chip | `chip(ctx, "testnet", outline = true, mono = true)` |
+| Onboarding progress | `stepDots(ctx, total = 4, current = 1)` |
+| PIN | `pinDots(ctx, filled = 3)` |
+
+The rules have no Android dependency and live in `FrostFormat.kt`
+(`zec`, `signedZec`, `groupHex`, `shortAddress`, `addressParts`), covered by `FrostFormatTest`.
+
+XML resources: `res/values/colors.xml` (`fw_*`, both sets), `dimens.xml`, `themes.xml`
+(`Theme.FrostWallet` dark, `Widget.FrostWallet.Button[.Secondary|.Danger]`,
+`TextAppearance.FrostWallet.*`, plus `Theme.FrostWallet.Light`, which is not applied yet),
+`res/font/geist*.xml`, and drawables `fw_btn_primary`, `fw_btn_secondary`, `fw_card*`, `fw_field`,
+`fw_chip*`, `fw_nav_bar`, `fw_fab`, `fw_avatar`, `fw_pin_dot_*` and `fw_sheet`. The theme makes every
+`MaterialButton` an inverted 52dp pill without changing the code that creates it.
+
+## Screens
+
+| Screen | Key decisions |
+|---|---|
+| Home | Mono balance with a hide toggle; fiat line ZEC → USD · KZT; two cards (Orchard/Ironwood pools, signers "2 of 3" with online dots); **pending-approval banner** above the tabs; Activity / Invoices; floating tab bar (Home, Approvals with badge, Signers) and an action button that opens Send / Receive / Invoice. |
+| Review before signing | Requester and device fingerprint; exact amount; full recipient with strong ends; memo; details (network, fee, change, spends, outputs); "Checked on this phone" list and intent hash; **Reject** and **Approve with PIN**. In the refused state a red card explains why and the only button is "Reject and tell Director". |
+| Receive | Pool/network chip; QR on a white rounded card with the Frost mark; full UA with strong ends; Copy / Share / Invoice; testnet warning. |
+| Signers | Threshold "2 of 3"; roster with role, slot, fingerprint, online state; auditor marked view-only; **compare roster hash in person** (4×4 mono blocks) before this phone signs; the roles-are-policy note. |
+| Create vault | Step dots; 2 of 3, 3 of 4, 3 of 5 and 4 of 5 as cards with dot diagrams; consequences spelled out (who can send, how many can be lost, collusion risk). |
+| Device PIN | Six hollow dots, mono keypad, fingerprint chip. |
+| Share backup | Blurred code grid until "Tap to reveal"; rules with icons; honest note that the identity is not in the backup yet; "I saved it" stays disabled until revealed. |
+
+## Porting status
+
+- Done: tokens, fonts, drawables and theme in `res/`; `FrostUi` and `FrostFormat` compiled
+  against Android 14 and androidx.core; `FrostFormatTest` passes (8 tests); resources link with
+  `aapt2` against Material 1.12 and AppCompat 1.7.
+- Not done: `MainActivity` still paints its own colours in code (`#151515`, `#D9A94E`, …). Those
+  call sites should move to `FrostUi`/`fw_*`, screen by screen, starting with the review screen.
+  `MainActivity.kt` was not in the repository when this was written (see `.gitignore` fix), so
+  that work has to happen where the source lives.

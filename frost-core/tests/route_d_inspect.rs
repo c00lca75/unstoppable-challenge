@@ -1,7 +1,7 @@
 #[test]
 fn route_d_inspect_real_pczt() {
     let path = std::env::var("ZKF_PCZT_OUT")
-        .unwrap_or_else(|_| "/home/cabbit/Projects/frost-unstoppable/test-pczt.bin".into());
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt.bin").into());
     let Ok(bytes) = std::fs::read(&path) else { eprintln!("skip: no PCZT"); return; };
     let info = frost_core_prototype::pczt::inspect_pczt(&bytes).expect("inspect");
     eprintln!("[inspect] orchard_anchor={} ironwood_anchor={} actions={} spends={}",

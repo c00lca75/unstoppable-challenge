@@ -70,6 +70,10 @@ frost-core (Rust)
 
 Trust boundaries: the relay is untrusted for content (requests are encrypted with the room key), lightwalletd is untrusted for the view, the coordinator is untrusted by signers, and the auditor is view-only.
 
+## Design
+
+Monochrome dark UI, Geist with Geist Mono for every number, pill buttons, review-first screens. Tokens, components and screen decisions: `docs/design/DESIGN_SYSTEM.md`; Android factories in `ui/FrostUi.kt`.
+
 ## Security model in one paragraph
 
 Each slot in a vault is bound to an Ed25519 device identity; DKG and signing messages are signed and checked against the roster. A signing request carries the PCZT encrypted to the room; the signer decrypts it, derives the intent (outputs, amounts, fee, memo, change, unknown outputs) locally, compares the intent hash with the request, and only then signs a FROST package whose message equals the inspected sighash. Approvals are memory-only and single-use. Request and session ids are burned durably before a share is published. The wrap secret that decrypts shares is sealed by an Android Keystore key that demands biometric or device-credential authentication on every use (API 30+).

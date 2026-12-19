@@ -17,7 +17,7 @@ enum Outcome {
 
 fn signed_pczt_path() -> String {
     std::env::var("ZKF_SIGNED_PCZT").unwrap_or_else(|_| {
-        "/home/cabbit/Projects/frost-unstoppable/test-pczt-frost-signed.bin".into()
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt-frost-signed.bin").into()
     })
 }
 
@@ -72,7 +72,10 @@ fn route_d_pczt_extraction() {
                 hex::encode(tx.txid),
                 tx.tx_bytes.len()
             );
-            let path = "/home/cabbit/Projects/frost-unstoppable/route-d-tx.bin";
+            // Write to Cargo's per-test scratch dir, never over the checked-in
+            // fixture: route_b_verify pins the txid of ../route-d-tx.bin, and a
+            // freshly proven transaction has a different txid.
+            let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/route-d-tx.bin");
             std::fs::write(path, &tx.tx_bytes).expect("write extracted tx");
             eprintln!("      saved to {path}");
         }

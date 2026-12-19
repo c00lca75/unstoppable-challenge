@@ -108,7 +108,7 @@ fn pczt_signer_rejects_an_invalid_spend_signature() {
     // Negative check: `apply_spend_signature` must not accept a bogus signature.
     // The PCZT signer verifies it against the spend's `rk`.
     let path = std::env::var("ZKF_PCZT")
-        .unwrap_or_else(|_| "/home/cabbit/Projects/frost-unstoppable/test-pczt.bin".into());
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt.bin").into());
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("SKIP: no PCZT at {path}");
         return;

@@ -238,7 +238,7 @@ fn legacy_request_with_dummy_or_empty_pczt_is_refused() {
 #[test]
 fn legacy_request_must_match_the_pczt_it_carries() {
     let path = std::env::var("ZKF_REAL_PCZT")
-        .unwrap_or_else(|_| "/home/cabbit/Projects/frost-unstoppable/test-pczt.bin".to_string());
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../test-pczt.bin").to_string());
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("skip: no real PCZT at {path}");
         return;

@@ -33,7 +33,10 @@ roster.json
 *.db
 *.db-wal
 *.db-shm
-wallet/
+# Runtime wallet state only (anchored: must NOT match the Kotlin package dir
+# android/app/src/main/java/io/frostun/wallet/)
+/wallet/
+frost-core/wallet/
 relay.log
 
 # OS / editors

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Frost Wallet colour tokens. Design ideas (monochrome surfaces, inverted
+  primary button, mono numerals) come from the Fold prototype; see
+  docs/design/DESIGN_SYSTEM.md. The app is dark; the light set is kept for
+  Theme.FrostWallet.Light and for screens that later follow the system.
+-->
+<resources>
+    <!-- Dark (default) -->
+    <color name="fw_bg">#111214</color>
+    <color name="fw_deep">#0B0C0D</color>
+    <color name="fw_s1">#191A1D</color>
+    <color name="fw_s2">#232428</color>
+    <color name="fw_s3">#2A2B30</color>
+    <color name="fw_border">#303136</color>
+    <color name="fw_text">#F5F5F3</color>
+    <color name="fw_text2">#92949A</color>
+    <color name="fw_green">#5CC98B</color>
+    <color name="fw_red">#F0716B</color>
+    <color name="fw_yellow">#E7C46B</color>
+    <color name="fw_accent">#F5F5F3</color>
+    <color name="fw_on_accent">#111214</color>
+    <color name="fw_scrim">#8F000000</color>
+
+    <!-- Light -->
+    <color name="fw_light_bg">#F7F7F5</color>
+    <color name="fw_light_s1">#FFFFFF</color>
+    <color name="fw_light_s2">#EEEEEB</color>
+    <color name="fw_light_s3">#E2E2DE</color>
+    <color name="fw_light_border">#DADAD6</color>
+    <color name="fw_light_text">#17181B</color>
+    <color name="fw_light_text2">#66696F</color>
+    <color name="fw_light_green">#1F7A4D</color>
+    <color name="fw_light_red">#C2362F</color>
+    <color name="fw_light_yellow">#8A6100</color>
+    <color name="fw_light_accent">#17181B</color>
+    <color name="fw_light_on_accent">#FFFFFF</color>
+</resources>
