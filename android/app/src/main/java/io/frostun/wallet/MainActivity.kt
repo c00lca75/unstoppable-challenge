@@ -157,7 +157,7 @@ class MainActivity : AppCompatActivity() {
                 when {
                     overlay != null -> toast("Please wait — an operation is running")
                     currentScreen == "welcome" || currentScreen == "wallet" -> finish()
-                    currentScreen == "review" -> showSend()
+                    currentScreen == "review" -> showSend(restore = true)
                     currentScreen == "tx_detail" -> showHistory()
                     currentScreen == "invoice_result" -> showInvoice()
                     currentScreen == "signer_review" -> confirmAbandonSignerRequest()
@@ -1367,108 +1367,199 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun showSend() {
-        val addr = input("Recipient testnet address", mono = true)
-        val amount = input("Amount in ZEC", mono = true).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+    /** Small text action on the right of a section label ("Paste", "Max"). */
+    private fun inlineAction(label: String, description: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 13f
+            typeface = sans(true)
+            setTextColor(TEXT)
+            setPadding(dp(12), dp(10), 0, dp(10))
+            contentDescription = description
+            setOnClickListener { onClick() }
         }
-        val memo = input(L.t("memo") + " (optional)")
-        val valid = text("", 11f, MUTED)
-        val check: () -> Unit = {
+
+    /** [restore]: refill the form with the last payment, when coming back from its review. */
+    private fun showSend(restore: Boolean = false) {
+        val acc = store.account
+        val addr = input("Recipient testnet address", mono = true)
+        val amount = input("0", mono = true).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            textSize = 30f
+            contentDescription = "Amount in ZEC"
+        }
+        val memo = input(L.t("memo") + " (optional)").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+            gravity = Gravity.TOP or Gravity.START
+        }
+        val valid = text("", 13f, MUTED).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val fiatLine = text("", 13f, MUTED, mono = true)
+        val memoCount = text("0 / $MEMO_MAX_BYTES bytes", 12f, MUTED, mono = true)
+        val reasonLine = text("", 13f, MUTED).apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        var reviewButton: View? = null
+
+        // Address check; a missing or failing native call counts as invalid (fail closed).
+        fun addressKindOrNull(a: String): String? = try {
+            if (validateAddress(a)) (try { addressKind(a) } catch (_: Throwable) { "unified" }) else null
+        } catch (_: Throwable) {
+            null
+        }
+
+        fun parsedZat(): Long? = try {
+            parseZecInput(amount.text.toString()).toLong()
+        } catch (_: Throwable) {
+            null
+        }
+
+        // Why Review is not available yet, or null when it is.
+        fun blockedReason(): String? {
+            val a = addr.text.toString().trim()
+            val zat = parsedZat()
+            val st = status
+            val memoBytes = memo.text.toString().trim().toByteArray(Charsets.UTF_8).size
+            return when {
+                a.isEmpty() -> "Enter the recipient's address"
+                addressKindOrNull(a) == null -> "That is not a valid testnet address"
+                amount.text.isNullOrBlank() || zat == null -> "Enter an amount"
+                zat <= 0 -> "The amount must be more than zero"
+                memoBytes > MEMO_MAX_BYTES -> "The memo is longer than $MEMO_MAX_BYTES bytes"
+                st != null && zat + SEND_FEE_ESTIMATE_ZAT > st.spendableZat.toLong() ->
+                    if (st.balanceZat.toLong() > st.spendableZat.toLong()) {
+                        "Only ${zec(st.spendableZat.toLong())} is spendable now. Received notes need 10 confirmations."
+                    } else {
+                        "More than the vault can spend: ${zec(st.spendableZat.toLong())} available"
+                    }
+                else -> null
+            }
+        }
+
+        val update: () -> Unit = {
             val a = addr.text.toString().trim()
             when {
                 a.isEmpty() -> { valid.text = ""; valid.setTextColor(MUTED) }
-                validateAddress(a) -> {
-                    val kind = try { addressKind(a) } catch (_: Throwable) { "unified" }
-                    when (kind) {
-                        "unified" -> {
-                            valid.text = "\u2713 Unified \u00b7 shielded"
-                            valid.setTextColor(GREEN)
-                        }
-                        "sapling" -> {
-                            valid.text = "\u26a0 Sapling \u00b7 legacy shielded"
-                            valid.setTextColor(WARN)
-                        }
-                        else -> {
-                            valid.text = "\u26a0 Transparent \u00b7 public transaction"
-                            valid.setTextColor(WARN)
-                        }
-                    }
-                }
-                else -> {
-                    valid.text = "\u2717 Invalid testnet address"
-                    valid.setTextColor(DANGER)
+                else -> when (addressKindOrNull(a)) {
+                    null -> { valid.text = "\u2717 Not a testnet address"; valid.setTextColor(DANGER) }
+                    "unified" -> { valid.text = "\u2713 Unified address \u00b7 shielded"; valid.setTextColor(GREEN) }
+                    "sapling" -> { valid.text = "\u26a0 Sapling \u00b7 legacy shielded"; valid.setTextColor(WARN) }
+                    else -> { valid.text = "\u26a0 Transparent \u00b7 the payment will be public"; valid.setTextColor(WARN) }
                 }
             }
+            val zat = parsedZat()
+            fiatLine.text = (if (zat != null && zat > 0) fiatText(zat) else null) ?: ""
+            fiatLine.visibility = if (fiatLine.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+            val bytes = memo.text.toString().trim().toByteArray(Charsets.UTF_8).size
+            memoCount.text = "$bytes / $MEMO_MAX_BYTES bytes"
+            memoCount.setTextColor(if (bytes > MEMO_MAX_BYTES) DANGER else MUTED)
+            val reason = blockedReason()
+            reasonLine.text = reason ?: ""
+            reasonLine.visibility = if (reason == null) View.GONE else View.VISIBLE
+            reviewButton?.isEnabled = reason == null
         }
-        addr.addTextChangedListener(object : TextWatcher {
+        val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { check() }
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { update() }
             override fun afterTextChanged(s: Editable?) {}
-        })
+        }
+        addr.addTextChangedListener(watcher)
+        amount.addTextChangedListener(watcher)
+        memo.addTextChangedListener(watcher)
+        if (restore && lastSendTo.isNotEmpty()) {
+            addr.setText(lastSendTo)
+            if (lastSendAmount > 0) amount.setText(zecInput(lastSendAmount))
+            memo.setText(lastSendMemo)
+        }
+
         render(navPage("send", L.t("send")) {
-            addView(text("Send from the shared vault. Two of three signers authorize the transaction; the third can be offline.", 12f, MUTED))
-            addView(spacer(14))
-            addView(addr)
-            addView(spacer(4))
-            addView(valid)
-            addView(spacer(8))
-            addView(secondary(L.t("paste")) {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                if (clip.isNotEmpty()) {
-                    val invoice = parseZip321(clip)
-                    if (invoice != null) {
-                        addr.setText(invoice.address)
-                        invoice.amount?.let { amount.setText(it) }
-                        invoice.memo?.let { memo.setText(it) }
-                        check()
-                        toast("Invoice loaded")
-                    } else {
-                        addr.setText(clip)
-                        check()
+            addView(rowBetween(
+                sectionLabel("To"),
+                inlineAction(L.t("paste"), "Paste address or payment link") {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                    if (clip.isNotEmpty()) {
+                        val invoice = parseZip321(clip)
+                        if (invoice != null) {
+                            addr.setText(invoice.address)
+                            invoice.amount?.let { amount.setText(it) }
+                            invoice.memo?.let { memo.setText(it) }
+                            toast("Payment link loaded")
+                        } else {
+                            addr.setText(clip.trim())
+                        }
                     }
-                }
+                },
+            ))
+            addView(addr)
+            addView(spacer(6))
+            addView(valid)
+            addView(spacer(18))
+            addView(rowBetween(
+                sectionLabel("Amount"),
+                inlineAction("Max", "Use the maximum spendable amount") {
+                    val st = status
+                    if (st == null) { toast("Sync first to know the spendable balance"); return@inlineAction }
+                    val max = st.spendableZat.toLong() - SEND_FEE_ESTIMATE_ZAT
+                    if (max <= 0) { toast("Nothing spendable yet"); return@inlineAction }
+                    amount.setText(zecInput(max))
+                },
+            ))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.fw_field)
+                amount.background = null
+                addView(amount, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(text("ZEC", 18f, MUTED, mono = true).apply { setPadding(0, 0, dp(16), 0) })
             })
-            addView(spacer(12))
-            addView(amount)
-            addView(spacer(8))
-            addView(secondary("Use maximum") {
-                val st = status
-                if (st == null) { toast("Sync first to know the spendable balance"); return@secondary }
-                val max = st.spendableZat.toLong() - 10_000
-                if (max <= 0) { toast("Nothing spendable yet"); return@secondary }
-                amount.setText(String.format(java.util.Locale.US, "%.8f", max / 1e8).trimEnd('0').trimEnd('.'))
-            })
-            addView(spacer(10))
+            addView(spacer(6))
+            val st = status
+            addView(text(
+                if (st != null) {
+                    "Available ${zec(st.spendableZat.toLong())} \u00b7 fee \u2248 ${zec(SEND_FEE_ESTIMATE_ZAT)}"
+                } else {
+                    "Not synced yet \u00b7 fee \u2248 ${zec(SEND_FEE_ESTIMATE_ZAT)}"
+                },
+                12f, MUTED, mono = true,
+            ))
+            addView(fiatLine)
+            addView(spacer(18))
+            addView(rowBetween(sectionLabel(L.t("memo")), memoCount))
+            addView(spacer(6))
             addView(memo)
-            addView(spacer(16))
-            addView(primary(L.t("review")) {
+            addView(spacer(6))
+            addView(text("Encrypted to the recipient. Signers see it when they review.", 12f, MUTED))
+            if (acc != null) {
+                val local = Roles.signerIds(acc.participants, acc.participantRoles, store.localShareIds()).size
+                addView(spacer(18))
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(R.drawable.fw_card_muted)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    addView(text(
+                        "Needs ${acc.threshold} of ${acc.participants.size} signatures. " +
+                            when {
+                                local >= acc.threshold -> "This phone holds $local, so it signs alone."
+                                local > 0 -> "This phone signs once; the others approve on their phones."
+                                else -> "This phone holds no signing share."
+                            },
+                        13f, TEXT,
+                    ))
+                })
+            }
+            addView(spacer(18))
+            addView(reasonLine)
+            addView(spacer(8))
+            reviewButton = primary(L.t("review")) {
+                if (blockedReason() != null) { update(); return@primary }
                 val a = addr.text.toString().trim()
                 if (!validateAddress(a)) { toast("Enter a valid testnet address"); return@primary }
                 val zat = try { parseZecInput(amount.text.toString()) } catch (t: Throwable) {
                     toast("Enter a valid amount"); return@primary
                 }
                 if (zat == 0uL) { toast("Amount must be greater than zero"); return@primary }
-                val st = status
-                if (st != null) {
-                    val spendable = st.spendableZat.toLong()
-                    val total = st.balanceZat.toLong()
-                    val need = zat.toLong() + 10_000
-                    if (need > spendable) {
-                        val message = if (total > spendable) {
-                            "You have ${zec(total)}, but only ${zec(spendable)} is spendable right now.\n\nReceived notes need 10 confirmations before they can be spent. Pull to refresh in a few minutes."
-                        } else {
-                            "Not enough funds: this transaction needs about ${zec(need)} (amount + fee), spendable ${zec(spendable)}."
-                        }
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Funds not spendable yet")
-                            .setMessage(message)
-                            .setPositiveButton("OK", null)
-                            .show()
-                        return@primary
-                    }
-                }
                 lastSendTo = a
                 lastSendAmount = zat.toLong()
                 lastSendMemo = memo.text.toString().trim()
@@ -1483,11 +1574,13 @@ class MainActivity : AppCompatActivity() {
                         pendingProposal = prop
                         main.post { hideBusy(); showReview(prop) }
                     } catch (t: Throwable) {
-                        main.post { hideBusy(); showError("Cannot build transaction", t) { showSend() } }
+                        main.post { hideBusy(); showError("Cannot build transaction", t) { showSend(restore = true) } }
                     }
                 }
-            })
+            }
+            addView(reviewButton)
         })
+        update()
     }
 
     /**
@@ -1503,7 +1596,7 @@ class MainActivity : AppCompatActivity() {
             renderOwnReviewUnavailable("This phone has no vault key to inspect the payment with.")
             return
         }
-        render(page(title = "Review payment", backTo = { showSend() }) {
+        render(page(title = "Review payment", backTo = { showSend(restore = true) }) {
             addView(text("Reading the transaction on this phone\u2026", 15f, MUTED))
         })
         val address = vaultAddressForInspection(acc)
@@ -1580,8 +1673,8 @@ class MainActivity : AppCompatActivity() {
         render(ReviewScreen.build(
             this,
             if (canApprove) model else model.copy(refusals = model.refusals.ifEmpty { listOf("The payment is incomplete.") }),
-            onBack = { showSend() },
-            onReject = { showSend() },
+            onBack = { showSend(restore = true) },
+            onReject = { showSend(restore = true) },
             onApprove = { if (canApprove) onApprove() },
             footnote = ReviewPolicy.IRREVERSIBLE_WARNING + "\n\nRoles are application policy. " + Roles.DISCLAIMER,
             approveLabel = approveLabel,
@@ -1592,7 +1685,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderOwnReviewUnavailable(reason: String) {
-        render(page(title = "Review payment", backTo = { showSend() }) {
+        render(page(title = "Review payment", backTo = { showSend(restore = true) }) {
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundResource(R.drawable.fw_card_danger)
@@ -1608,7 +1701,7 @@ class MainActivity : AppCompatActivity() {
                 addView(text(reason, 12f, DANGER, mono = true))
             })
             addView(spacer(14))
-            addView(primary("Back to edit") { showSend() })
+            addView(primary("Back to edit") { showSend(restore = true) })
         })
     }
 
@@ -4400,6 +4493,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = (resources.displayMetrics.density * v).toInt()
 
+    /** Zatoshi as the plain decimal the amount field accepts ("1.25"). */
+    private fun zecInput(zat: Long): String =
+        String.format(java.util.Locale.US, "%.8f", zat / 1e8).trimEnd('0').trimEnd('.')
+
     private fun zec(zat: Long): String {
         val neg = zat < 0
         val a = kotlin.math.abs(zat)
@@ -4418,6 +4515,13 @@ class MainActivity : AppCompatActivity() {
     } catch (_: Throwable) { null }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+    private companion object {
+        /** A Zcash memo field holds 512 bytes. */
+        const val MEMO_MAX_BYTES = 512
+        /** Fee assumed before the proposal exists; the review shows the real one. */
+        const val SEND_FEE_ESTIMATE_ZAT = 10_000L
+    }
 
     // Design tokens: fw_* colours (res/values/colors.xml, docs/design/DESIGN_SYSTEM.md).
     private fun token(id: Int): Int = androidx.core.content.ContextCompat.getColor(this, id)

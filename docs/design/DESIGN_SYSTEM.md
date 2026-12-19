@@ -156,14 +156,37 @@ screen, and announces the step for TalkBack. The step in progress has a turning 
 `SigningSteps.of(stage, approvals, threshold, builtBy, failedReason, minedHeight)` gives the
 steps. Covered by `ScreenModelsTest` and `SignerReviewMappingTest`.
 
+The Send form (`MainActivity.showSend`) starts the flow. It keeps the old checks and the same
+`walletProposePczt` call, laid out as the design asks:
+
+- "To" with a "Paste" action that also reads ZIP-321 payment links; under the field, the
+  address kind from the Rust core in colour (unified and shielded in green, Sapling or
+  transparent in yellow, invalid in red).
+- "Amount" in Geist Mono at 30 sp with a "Max" action (spendable minus the 0.0001 ZEC fee
+  estimate), then "Available · fee ≈" and the fiat value when a rate is set.
+- "Memo" with a live UTF-8 byte counter against the 512-byte memo field.
+- A muted card that says who signs next ("Needs 2 of 3 signatures. This phone signs once; …").
+- "Review transaction" stays disabled while anything is missing, and the line above it says
+  why: no address, not a testnet address, no amount, zero, memo too long, or more than the
+  vault can spend (with the 10-confirmation hint when part of the balance is still confirming).
+  A failing native call counts as an invalid address.
+- Coming back from the review (Edit, Back, a failed build) refills the form with what was typed.
+
 ## Screens as rendered
 
 Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi) from the real
 `MainActivity` and screen builders with a seeded test vault, not captured on a phone.
 
-| Home | Sender's review | Signer's review | Signer, refused | Waiting for signers | Ready to broadcast |
-|---|---|---|---|---|---|
-| ![Home](screenshots/home.png) | ![Own](screenshots/review-own.png) | ![Review](screenshots/review.png) | ![Refused](screenshots/review-refused.png) | ![Waiting](screenshots/progress-waiting.png) | ![Ready](screenshots/progress.png) |
+| Home | Send | Send, blocked | Sender's review |
+|---|---|---|---|
+| ![Home](screenshots/home.png) | ![Send](screenshots/send.png) | ![Blocked](screenshots/send-blocked.png) | ![Own](screenshots/review-own.png) |
+
+| Signer's review | Signer, refused | Waiting for signers | Ready to broadcast |
+|---|---|---|---|
+| ![Review](screenshots/review.png) | ![Refused](screenshots/review-refused.png) | ![Waiting](screenshots/progress-waiting.png) | ![Ready](screenshots/progress.png) |
+
+The Send shots ran the address and amount checks through the real Rust core
+(`libfrost_core_prototype.so` built for the host with `--features wallet`, loaded through JNA).
 
 ## Porting status
 
@@ -172,7 +195,8 @@ Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi)
   `primary`, `secondary`, `input`, `chip`, `sectionLabel`, tab bar, busy overlay) follow the
   design, so every screen picks it up. All-caps micro labels became sentence case, and text is
   never smaller than 12 sp. Home: balance in Geist Mono, whole address with strong ends,
-  floating pill tab bar. Signer's and sender's review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
-- Not done: Send, Receive, Invoice and onboarding keep
+  floating pill tab bar. Send form: sections with inline actions, live checks and a disabled
+  button that says why. Signer's and sender's review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
+- Not done: Receive, Invoice and onboarding keep
   their old layouts with the new styling; the light theme (`Theme.FrostWallet.Light`) is
   defined but not applied.

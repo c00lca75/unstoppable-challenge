@@ -76,6 +76,7 @@ Monochrome dark UI, Geist with Geist Mono for every number, pill buttons, review
 
 <p>
 <img src="docs/design/screenshots/home.png" width="240" alt="Home">
+<img src="docs/design/screenshots/send.png" width="240" alt="Send">
 <img src="docs/design/screenshots/review.png" width="240" alt="Signer review">
 <img src="docs/design/screenshots/review-refused.png" width="240" alt="Signer review, refused">
 </p>
