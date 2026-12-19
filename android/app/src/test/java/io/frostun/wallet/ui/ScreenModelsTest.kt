@@ -61,6 +61,18 @@ class ScreenModelsTest {
     }
 
     @Test
+    fun readyWaitsForThePersonAndSentWaitsForABlock() {
+        val r = SigningSteps.of(SigningStage.READY, 2, 2, "this phone")
+        assertEquals(StepState.CURRENT, r[4].state)
+        assertEquals("ready \u00b7 waiting for you", r[4].detail)
+        assertTrue(r.take(4).all { it.state == StepState.DONE })
+        val sent = SigningSteps.of(SigningStage.SENT, 2, 2, "this phone")
+        assertEquals(StepState.DONE, sent[4].state)
+        assertEquals("lightwalletd", sent[4].detail)
+        assertEquals(StepState.CURRENT, sent[5].state)
+    }
+
+    @Test
     fun failureMarksTheStepInProgress() {
         val f = SigningSteps.of(SigningStage.BROADCASTING, 2, 2, "Director", failedReason = "lightwalletd refused: expired")
         assertEquals(StepState.FAILED, f[4].state)

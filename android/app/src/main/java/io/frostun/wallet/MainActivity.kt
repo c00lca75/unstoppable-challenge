@@ -42,6 +42,9 @@ import com.google.zxing.qrcode.QRCodeWriter
 import io.frostun.wallet.ui.ReviewScreen
 import io.frostun.wallet.ui.SignerReviewMapping
 import io.frostun.wallet.ui.FrostUi
+import io.frostun.wallet.ui.ProgressScreen
+import io.frostun.wallet.ui.SigningStage
+import io.frostun.wallet.ui.SigningSteps
 import uniffi.frost_core_prototype.PcztProposal
 import uniffi.frost_core_prototype.Session
 import uniffi.frost_core_prototype.Share
@@ -158,7 +161,7 @@ class MainActivity : AppCompatActivity() {
                     currentScreen == "tx_detail" -> showHistory()
                     currentScreen == "invoice_result" -> showInvoice()
                     currentScreen == "signer_review" -> confirmAbandonSignerRequest()
-                    currentScreen == "sent" || currentScreen == "broadcast" -> showDashboard()
+                    currentScreen == "sent" || currentScreen == "broadcast" || currentScreen == "progress" -> showDashboard()
                     currentScreen == "roles" -> showParticipants()
                     currentScreen == "roster" -> {
                         RosterAdoptions.state.cancelPending()
@@ -1705,7 +1708,8 @@ class MainActivity : AppCompatActivity() {
         if (inspectedProposalOrRefuse(prop) == null) return
 
         authorizeSecrets("Sign transaction") {
-            busy("FROST round 1/2 · sharing and aggregating…") {
+            showProgress(SigningStage.SIGNING, approvals = threshold)
+            busy("Combining the FROST signature…", quiet = true) {
                 try {
                     val useIds = ids.take(threshold)
                     val entryIds = useIds.map { it.toInt().toUShort() }
@@ -1737,51 +1741,92 @@ class MainActivity : AppCompatActivity() {
                     }
                     main.post {
                         hideBusy()
-                        busy("Generating Halo2 proofs (may take a minute)…") {
+                        showProgress(SigningStage.PROVING, approvals = threshold)
+                        busy("Creating the Halo 2 proof…", quiet = true) {
                             try {
                                 val tx = proveAndExtract(pczt)
                                 lastTx = tx.txBytes
                                 lastTxid = tx.txidHex
                                 logSigning(prop.sighashHex, tx.txidHex, "proved")
                                 store.lockSecrets()
-                                main.post { hideBusy(); showBroadcast(tx.txidHex, tx.txBytes.size) }
+                                main.post { hideBusy(); showProgress(SigningStage.READY, approvals = threshold) }
                             } catch (t: Throwable) {
                                 store.lockSecrets()
-                                main.post { hideBusy(); showError("Proving failed", t) }
+                                main.post {
+                                    hideBusy()
+                                    showProgress(SigningStage.PROVING, approvals = threshold, failed = humanError(t))
+                                }
                             }
                         }
                     }
                 } catch (t: Throwable) {
                     store.lockSecrets()
-                    main.post { hideBusy(); showError("Signing failed", t) }
+                    main.post {
+                        hideBusy()
+                        showProgress(SigningStage.SIGNING, approvals = threshold, failed = humanError(t) + " \u00b7 nothing was sent")
+                    }
                 }
             }
         }
     }
 
-    private fun showBroadcast(txid: String, size: Int) {
-        currentScreen = "broadcast"
+    // Progress of the payment being sent from this phone (canvas artboard "Signing progress").
+    private var progressStage = SigningStage.SIGNING
+    private var progressApprovals = 0
+    private var progressFailed: String? = null
+    private var progressNote: String? = null
+
+    private fun showProgress(stage: SigningStage, approvals: Int, failed: String? = null, note: String? = null) {
+        currentScreen = "progress"
+        progressStage = stage
+        progressApprovals = approvals
+        progressFailed = failed
+        progressNote = note
+        val acc = store.account
+        val threshold = acc?.threshold ?: 2
         val fee = pendingProposal?.feeZat?.toLong() ?: 0
-        render(page(title = "Ready to send", backTo = { showDashboard() }) {
-            addView(card {
-                addView(text("Signed, proved and extracted", 15f, ACCENT, bold = true))
-                addView(spacer(10))
-                kv("To", shortTxid(lastSendTo))
-                if (lastSendMemo.isNotEmpty()) kv(L.t("memo"), lastSendMemo)
-                kv("Amount", zec(lastSendAmount))
-                kv("Fee", zec(fee))
-                kv("Size", "$size bytes")
-                addView(spacer(10))
-                addView(text("Transaction ID", 13f, MUTED, bold = true))
-                addView(text(txid, 11f, TEXT, mono = true))
+        val running = failed == null && stage in setOf(
+            SigningStage.WAITING_FOR_SIGNERS, SigningStage.SIGNING, SigningStage.PROVING, SigningStage.BROADCASTING,
+        )
+        val toWallet = ProgressScreen.Action("Back to wallet") { showDashboard() }
+        val (primary, secondary, hint) = when {
+            running -> Triple(null, null, when (stage) {
+                SigningStage.WAITING_FOR_SIGNERS ->
+                    "The other signers review this payment on their phones. Keep this screen open."
+                SigningStage.PROVING -> "Creating the proof takes up to a minute. Nothing is sent yet."
+                SigningStage.BROADCASTING -> "Sending to lightwalletd\u2026"
+                else -> "Nothing is sent until you confirm."
             })
-            addView(spacer(12))
-            addView(text("Broadcasting is irreversible. The transaction is submitted to lightwalletd as-is.", 12f, MUTED))
-            addView(spacer(14))
-            addView(primary("Broadcast now") { confirmBroadcast() })
-            addView(spacer(8))
-            addView(secondary("Not now") { showDashboard() })
-        })
+            stage == SigningStage.READY ->
+                Triple(ProgressScreen.Action("Broadcast now") { confirmBroadcast() },
+                    ProgressScreen.Action("Not now") { showDashboard() },
+                    "Broadcasting is irreversible. The transaction goes to lightwalletd as it is.")
+            stage == SigningStage.BROADCASTING ->
+                Triple(ProgressScreen.Action("Try again") { doBroadcast() }, toWallet, null)
+            stage == SigningStage.SENT ->
+                Triple(ProgressScreen.Action("View history") { showHistory() }, toWallet, note)
+            else -> Triple(
+                pendingProposal?.let { prop -> ProgressScreen.Action("Back to review") { showReview(prop) } }
+                    ?: toWallet,
+                if (pendingProposal != null) toWallet else null,
+                null,
+            )
+        }
+        // The txid exists once the proof is done; earlier stages may still hold the previous payment's.
+        val txid = if (stage >= SigningStage.READY) lastTxid else null
+        render(ProgressScreen.build(
+            this,
+            amountZat = lastSendAmount,
+            recipient = lastSendTo,
+            feeZat = fee,
+            steps = SigningSteps.of(stage, approvals, threshold, builtBy = "this phone", failedReason = failed),
+            txidHex = txid,
+            primary = primary,
+            secondary = secondary,
+            onCopyTxid = { copy(it) },
+            note = hint,
+            memo = lastSendMemo.ifEmpty { null },
+        ))
     }
 
     private fun confirmBroadcast() {
@@ -1797,40 +1842,25 @@ class MainActivity : AppCompatActivity() {
     private fun doBroadcast() {
         val tx = lastTx ?: return
         val txid = lastTxid ?: ""
-        busy("Broadcasting to testnet…") {
+        val approvals = progressApprovals
+        showProgress(SigningStage.BROADCASTING, approvals)
+        busy("Broadcasting to testnet\u2026", quiet = true) {
             try {
                 val res = walletBroadcast(tx, store.account?.server ?: DEFAULT_SERVER)
                 addPendingTx(txid, lastSendAmount, lastSendTo, lastSendMemo)
                 main.post {
                     hideBusy()
-                    showSent(txid, res)
+                    lastTx = null
+                    showProgress(
+                        SigningStage.SENT, approvals,
+                        note = if (res == "accepted") "Accepted by lightwalletd. History shows it as pending until it is mined." else res,
+                    )
+                    pendingProposal = null
                 }
             } catch (t: Throwable) {
-                main.post { hideBusy(); showError("Broadcast failed", t) { doBroadcast() } }
+                main.post { hideBusy(); showProgress(SigningStage.BROADCASTING, approvals, failed = humanError(t)) }
             }
         }
-    }
-
-    private fun showSent(txid: String, res: String) {
-        currentScreen = "sent"
-        lastTx = null
-        pendingProposal = null
-        render(page(title = "Sent", backTo = { showHistory() }) {
-            addView(card {
-                addView(text("Broadcast accepted", 16f, GREEN, bold = true))
-                addView(spacer(8))
-                addView(text(if (res == "accepted") "The transaction was accepted by lightwalletd." else res, 12f, MUTED))
-                addView(spacer(10))
-                kv("Amount", zec(lastSendAmount))
-                kv("Status", "Pending")
-                addView(spacer(10))
-                addView(text(txid, 11f, TEXT, mono = true))
-            })
-            addView(spacer(14))
-            addView(primary("View history") { showHistory() })
-            addView(spacer(8))
-            addView(secondary("Back to wallet") { showDashboard() })
-        })
     }
 
     data class HistItem(
@@ -3584,7 +3614,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         authorizeSecrets("Sign distributed transaction") {
-            busy("Roster-bound FROST: waiting for the second signer…") {
+            showProgress(SigningStage.WAITING_FOR_SIGNERS, approvals = 1)
+            busy("Waiting for the other signers to review and approve…", quiet = true) {
                 try {
                     val identity = DeviceIdentity.ensure(store.stateDir)
                     val share = store.shareFor(slot)
@@ -3616,15 +3647,19 @@ class MainActivity : AppCompatActivity() {
                     store.lockSecrets()
                     main.post {
                         hideBusy()
-                        busy("Generating Halo2 proofs (may take a minute)…") {
+                        showProgress(SigningStage.PROVING, approvals = acc.threshold)
+                        busy("Creating the Halo 2 proof…", quiet = true) {
                             try {
                                 val tx = proveAndExtract(pczt)
                                 lastTx = tx.txBytes
                                 lastTxid = tx.txidHex
                                 logSigning(prop.sighashHex, tx.txidHex, "distributed-roster")
-                                main.post { hideBusy(); showBroadcast(tx.txidHex, tx.txBytes.size) }
+                                main.post { hideBusy(); showProgress(SigningStage.READY, approvals = acc.threshold) }
                             } catch (t: Throwable) {
-                                main.post { hideBusy(); showError("Proving failed", t) }
+                                main.post {
+                                    hideBusy()
+                                    showProgress(SigningStage.PROVING, approvals = acc.threshold, failed = humanError(t))
+                                }
                             }
                         }
                     }
@@ -3632,11 +3667,7 @@ class MainActivity : AppCompatActivity() {
                     store.lockSecrets()
                     main.post {
                         hideBusy()
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Roster-bound signing failed")
-                            .setMessage("${errText(t)}\n\nNothing was signed.")
-                            .setPositiveButton("OK", null)
-                            .show()
+                        showProgress(SigningStage.WAITING_FOR_SIGNERS, approvals = 1, failed = errText(t) + " \u00b7 nothing was signed")
                     }
                 }
             }
@@ -4322,9 +4353,17 @@ class MainActivity : AppCompatActivity() {
             if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
 
-    private fun busy(message: String, work: () -> Unit) {
+    /**
+     * Runs [work] on the io thread while touches and Back are blocked.
+     * [quiet]: draw nothing, because the screen underneath (the payment
+     * progress) already shows what is happening; [message] is announced.
+     */
+    private fun busy(message: String, quiet: Boolean = false, work: () -> Unit) {
         if (overlay != null) return
-        val box = LinearLayout(this).apply {
+        val box = if (quiet) View(this).apply {
+            contentDescription = message
+            announceForAccessibility(message)
+        } else LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(BG, 0xEB))

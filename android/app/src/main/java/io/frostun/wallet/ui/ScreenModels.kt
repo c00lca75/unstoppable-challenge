@@ -79,8 +79,12 @@ data class ReviewModel(
         }
 }
 
-/** The life of one payment after the first approval. */
-enum class SigningStage { WAITING_FOR_SIGNERS, SIGNING, PROVING, BROADCASTING, MINED }
+/**
+ * The life of one payment after it was reviewed. [READY]: signed and proved,
+ * waiting for the person to broadcast. [SENT]: accepted by lightwalletd, not
+ * yet seen in a block.
+ */
+enum class SigningStage { WAITING_FOR_SIGNERS, SIGNING, PROVING, READY, BROADCASTING, SENT, MINED }
 
 enum class StepState { DONE, CURRENT, PENDING, FAILED }
 
@@ -106,16 +110,16 @@ object SigningSteps {
             SigningStage.WAITING_FOR_SIGNERS -> 1
             SigningStage.SIGNING -> 2
             SigningStage.PROVING -> 3
-            SigningStage.BROADCASTING -> 4
-            SigningStage.MINED -> 5
+            SigningStage.READY, SigningStage.BROADCASTING -> 4
+            SigningStage.SENT, SigningStage.MINED -> 5
         }
         val defs = listOf(
             "Built and reviewed" to builtBy,
             (if (missing == 0) "Approved by $threshold of $threshold" else "Approvals") to
-                ("$approvals of $threshold" + if (missing > 0) " \u00b7 waiting for $missing more" else ""),
+                (if (missing > 0) "$approvals of $threshold \u00b7 waiting for $missing more" else "threshold reached"),
             "Signature combined" to "FROST \u00b7 $threshold shares",
             "Proof created" to "Halo 2 \u00b7 on this phone",
-            "Sent to the network" to "lightwalletd",
+            "Sent to the network" to (if (stage == SigningStage.READY) "ready \u00b7 waiting for you" else "lightwalletd"),
             "Mined" to (minedHeight?.let { "block $it" } ?: "usually 1\u20133 minutes"),
         )
         val mined = stage == SigningStage.MINED && failedReason == null
