@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bottom sheet: rounded top corners only, a hairline on top. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/fw_border" />
+            <corners android:topLeftRadius="@dimen/fw_radius_sheet" android:topRightRadius="@dimen/fw_radius_sheet" />
+        </shape>
+    </item>
+    <item android:top="1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/fw_s1" />
+            <corners android:topLeftRadius="@dimen/fw_radius_sheet" android:topRightRadius="@dimen/fw_radius_sheet" />
+        </shape>
+    </item>
+</layer-list>

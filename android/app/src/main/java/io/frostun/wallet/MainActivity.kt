@@ -1,7 +1,6 @@
 package io.frostun.wallet
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -40,6 +39,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import io.frostun.wallet.ui.ReviewScreen
 import io.frostun.wallet.ui.SignerReviewMapping
 import io.frostun.wallet.ui.FrostFormat
+import io.frostun.wallet.ui.FrostSheet
 import io.frostun.wallet.ui.FrostUi
 import io.frostun.wallet.ui.ProgressScreen
 import io.frostun.wallet.ui.SigningStage
@@ -163,6 +163,7 @@ class MainActivity : AppCompatActivity() {
                     currentScreen == "signer_review" -> confirmAbandonSignerRequest()
                     currentScreen == "sent" || currentScreen == "broadcast" || currentScreen == "progress" -> showDashboard()
                     currentScreen == "roles" -> showParticipants()
+                    currentScreen == "how" -> if (store.hasWallet()) showSettings() else showWelcome()
                     currentScreen == "roster" -> {
                         RosterAdoptions.state.cancelPending()
                         showParticipants()
@@ -789,10 +790,10 @@ class MainActivity : AppCompatActivity() {
             addView(spacer(22))
             addView(primary("Create vault") {
                 if (store.hasWallet()) {
-                    AlertDialog.Builder(this@MainActivity)
+                    FrostSheet(this@MainActivity)
                         .setTitle("Replace existing vault?")
                         .setMessage("This device already holds a vault. Creating a new one permanently removes the local shares and database. Export a backup first if needed.")
-                        .setPositiveButton("Replace") { _, _ ->
+                        .setDestructiveButton("Replace") { _, _ ->
                             requireUserAuth("Replace the existing vault") {
                                 store.forgetAll()
                                 createVault(cosigner.isChecked)
@@ -939,7 +940,7 @@ class MainActivity : AppCompatActivity() {
         if (pendingNewVault !== material) return
         if (AuthSealer.supported() && BiometricGate.availability(this) != BiometricGate.Availability.READY) {
             // Device lock cannot be used now: save explicitly with legacy sealing.
-            AlertDialog.Builder(this@MainActivity)
+            FrostSheet(this@MainActivity)
                 .setTitle("Device lock unavailable")
                 .setMessage(
                     "The new share could not be sealed with your device lock. " +
@@ -954,7 +955,7 @@ class MainActivity : AppCompatActivity() {
                 .show()
             return
         }
-        AlertDialog.Builder(this@MainActivity)
+        FrostSheet(this@MainActivity)
             .setTitle("Vault not saved")
             .setMessage(
                 "The share was not sealed because authorization did not complete. " +
@@ -1098,10 +1099,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (store.hasWallet()) {
-                    AlertDialog.Builder(this@MainActivity)
+                    FrostSheet(this@MainActivity)
                         .setTitle("Replace existing vault?")
                         .setMessage("Restoring replaces the local vault, shares and database on this device. Export a participant backup first if you may need to sign with the old vault.")
-                        .setPositiveButton("Replace") { _, _ ->
+                        .setDestructiveButton("Replace") { _, _ ->
                             requireUserAuth("Replace the existing vault") {
                                 store.forgetAll()
                                 run()
@@ -1124,7 +1125,7 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) { null }
         if (text == null) { toast("Cannot read file"); return }
         val pass = input("Backup passphrase", password = true)
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Import participant backup")
             .setMessage(
                 "Enter the passphrase used when this backup was exported. " +
@@ -1888,7 +1889,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showError(title: String, t: Throwable, retry: (() -> Unit)? = null) {
-        val builder = AlertDialog.Builder(this)
+        val builder = FrostSheet(this)
             .setTitle(title)
             .setMessage(humanError(t))
         if (retry != null) {
@@ -1935,7 +1936,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRefusalDialog(title: String, reason: String) {
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle(title)
             .setMessage("$reason\n\nNothing was signed.")
             .setPositiveButton("OK", null)
@@ -2080,7 +2081,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmBroadcast() {
         val fee = pendingProposal?.feeZat?.toLong() ?: 0
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Broadcast transaction?")
             .setMessage("Send ${zec(lastSendAmount)} to ${shortTxid(lastSendTo)}\nFee ${zec(fee)}\n\nThis cannot be undone.")
             .setPositiveButton("Broadcast") { _, _ -> doBroadcast() }
@@ -2573,13 +2574,13 @@ class MainActivity : AppCompatActivity() {
         val acc = store.account ?: return
         val roles = ParticipantRole.values().toList()
         val current = Roles.roleOf(acc.participants, acc.participantRoles, participantId)
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Role for participant $participantId")
+            .setMessage("Current: ${roleLabel(current)}")
             .setItems(roles.map { roleLabel(it) }.toTypedArray()) { _, which ->
                 applyRoleChange(participantId, roles[which])
             }
             .setNegativeButton("Cancel", null)
-            .setNeutralButton("Current: ${roleLabel(current)}", null)
             .show()
     }
 
@@ -2617,14 +2618,18 @@ class MainActivity : AppCompatActivity() {
     private fun showRoster() {
         currentScreen = "roster"
         val acc = store.account ?: return showWelcome()
-        val relay = input("Relay host:port").apply { setText(relayDefault()) }
-        val pass = input("Room passphrase", password = true)
+        val relay = input("host:port", mono = true).apply { setText(relayDefault()) }
+        val pass = input("Same as on the other phones", password = true)
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val status = text("Load the roster, or adopt this device if the vault predates rosters.", 11f, MUTED)
+        val status = text("Load the roster, or adopt this phone if the vault predates rosters.", 13f, MUTED).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         val check = CheckBox(this).apply {
             text = "I compared these fingerprints with the other participants out of band"
             setTextColor(TEXT)
-            textSize = 12f
+            textSize = 14f
+            typeface = sans(false)
+            buttonTintList = android.content.res.ColorStateList.valueOf(ACCENT)
             visibility = View.GONE
         }
         var currentSummary: RosterSummary? = null
@@ -2668,45 +2673,46 @@ class MainActivity : AppCompatActivity() {
         fun renderSummary(summary: RosterSummary?) {
             currentSummary = summary
             body.removeAllViews()
+            body.addView(spacer(22))
+            body.addView(sectionLabel("Roster"))
+            body.addView(spacer(8))
             if (summary == null) {
                 body.addView(text(
                     "No roster is stored for this room passphrase. If the vault was " +
-                        "created before rosters existed, adopt this device below; every " +
-                        "other online device runs the same action.",
-                    11f, MUTED,
+                        "created before rosters existed, adopt this phone above; every " +
+                        "other phone runs the same action.",
+                    14f, MUTED,
                 ))
                 check.visibility = View.GONE
                 confirmView.visibility = View.GONE
                 return
             }
-            body.addView(card {
-                kv("Roster", ReviewPolicy.shortHex(summary.rosterHashHex))
-                kv("Threshold", "${summary.threshold} of ${summary.maxSigners}")
-                kv("Adopted", if (summary.adopted.isEmpty()) "—" else summary.adopted.joinToString(", "))
-                kv("Missing", if (summary.missing.isEmpty()) "none" else summary.missing.joinToString(", "))
+            body.addView(noticeCard(R.drawable.fw_card) {
+                addView(FrostUi.detailRow(this@MainActivity, "Roster", ReviewPolicy.shortHex(summary.rosterHashHex)))
+                addView(FrostUi.detailRow(this@MainActivity, "Threshold", "${summary.threshold} of ${summary.maxSigners}"))
+                addView(FrostUi.detailRow(this@MainActivity, "Adopted", if (summary.adopted.isEmpty()) "\u2014" else summary.adopted.joinToString(", ")))
+                addView(FrostUi.detailRow(
+                    this@MainActivity, "Missing",
+                    if (summary.missing.isEmpty()) "none" else summary.missing.joinToString(", "),
+                    if (summary.missing.isEmpty()) R.color.fw_text else R.color.fw_yellow,
+                ))
             })
-            summary.slots.forEach { slot ->
-                body.addView(spacer(8))
-                body.addView(card {
-                    addView(rowBetween(
-                        text("Slot ${slot.slot}", 13f, TEXT, bold = true),
-                        text(slot.shortFingerprint(), 11f, ACCENT, mono = true),
-                    ))
-                    if (slot.identityPubHex.isNotBlank()) {
-                        addView(text(
-                            "Identity ${ReviewPolicy.shortHex(slot.identityPubHex)}",
-                            10f, MUTED, mono = true,
-                        ))
-                    }
-                    addView(text(
-                        "Share ${ReviewPolicy.shortHex(slot.verifyingShareHex)}",
-                        10f, MUTED, mono = true,
-                    ))
-                })
-            }
+            body.addView(spacer(10))
+            body.addView(listGroup(summary.slots.map { slot ->
+                listRow(
+                    title = "Slot ${slot.slot}",
+                    subtitle = buildString {
+                        if (slot.identityPubHex.isNotBlank()) append("Identity ${ReviewPolicy.shortHex(slot.identityPubHex)}\n")
+                        append("Share ${ReviewPolicy.shortHex(slot.verifyingShareHex)}")
+                    },
+                    value = slot.shortFingerprint(),
+                    badge = slot.slot.toString().padStart(2, '0'),
+                    badgeStrong = slot.identityPubHex.isNotBlank(),
+                )
+            }))
             summary.missingMessage()?.let { message ->
-                body.addView(spacer(8))
-                body.addView(text(message, 11f, WARN))
+                body.addView(spacer(10))
+                body.addView(noticeCard(R.drawable.fw_card_warning) { addView(text(message, 13f, TEXT)) })
             }
             check.isChecked = false
             check.visibility = View.VISIBLE
@@ -2819,7 +2825,7 @@ class MainActivity : AppCompatActivity() {
                                 "Adoption failed: $reason"
                             }
                             status.setTextColor(DANGER)
-                            AlertDialog.Builder(this@MainActivity)
+                            FrostSheet(this@MainActivity)
                                 .setTitle(if (conflict) "Identity conflict" else "Adoption failed")
                                 .setMessage(
                                     if (conflict) {
@@ -2837,47 +2843,57 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        render(page(title = "Device identities & roster", backTo = {
+        render(page(title = "Device identities", backTo = {
             RosterAdoptions.state.cancelPending()
             showParticipants()
         }) {
-            addView(card {
-                addView(text("Device identity", 13f, MUTED, bold = true))
-                addView(spacer(4))
-                addView(text(
-                    DeviceIdentity.labelOrUnavailable(store.stateDir),
-                    11f, TEXT, mono = true,
-                ))
+            addView(text(
+                "The roster binds each share to one phone's identity. Signing requests name " +
+                    "these fingerprints, so a share copied to another phone is refused.",
+                14f, MUTED,
+            ))
+            addView(spacer(18))
+            addView(noticeCard(R.drawable.fw_card_muted) {
+                addView(text("This phone", 12f, MUTED))
+                addView(spacer(2))
+                // Whole fingerprint, grouped: it is compared out of band.
+                val fingerprint = try {
+                    IdentityDisplay.short(DeviceIdentity.ensure(store.stateDir).fingerprint, groups = 64)
+                } catch (_: Throwable) {
+                    "Unavailable \u2014 rebuild with the new Rust core"
+                }
+                addView(text(fingerprint, 15f, TEXT, mono = true).apply {
+                    setLineSpacing(0f, 1.35f)
+                    setTextIsSelectable(true)
+                })
                 addView(spacer(6))
                 addView(text(
-                    "This fingerprint is public. Roster-bound requests and approvals name " +
-                        "it; compare it with the other participants out of band.",
-                    10f, MUTED,
+                    "Public. Compare it with the other participants out of band.",
+                    12f, MUTED,
                 ))
             })
+            addView(spacer(20))
+            labelled("Relay", relay)
+            addView(spacer(16))
+            labelled("Room passphrase", pass)
+            addView(spacer(20))
+            addView(primary("Adopt this phone into the roster") { adoptThisDevice() })
             addView(spacer(10))
-            addView(relay)
-            addView(spacer(8))
-            addView(pass)
-            addView(spacer(12))
             addView(secondary("Load roster") { loadRoster() })
-            addView(spacer(8))
-            addView(primary("Secure this vault with device identities") { adoptThisDevice() })
-            addView(spacer(14))
-            addView(sectionLabel("Roster"))
-            addView(spacer(6))
-            addView(body)
-            addView(spacer(10))
-            addView(check)
-            addView(spacer(6))
-            addView(confirmView)
-            addView(spacer(10))
-            addView(status)
             addView(spacer(12))
+            addView(status)
+            addView(body)
+            addView(check.apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+            })
+            addView(confirmView.apply {
+                (layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(8)
+            })
+            addView(spacer(20))
             addView(text(
                 "Adoption is one-way: a slot already bound to another identity is never " +
-                    "rebound. Missing devices must run the same action before they can sign.",
-                10f, MUTED,
+                    "rebound. Missing phones must run the same action before they can sign.",
+                12f, MUTED,
             ))
         })
     }
@@ -2897,13 +2913,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun exportShare(participantId: String) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val p1 = input("Passphrase (min 8 characters)", password = true)
         val p2 = input("Repeat passphrase", password = true)
-        val meter = text("", 11f, MUTED)
+        val meter = text("", 12f, MUTED)
         p1.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
@@ -2923,7 +2936,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(spacer(6))
         box.addView(meter)
 
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Export participant $participantId")
             .setMessage(
                 "The backup contains this participant's secret share. Treat it like cash; " +
@@ -3100,7 +3113,7 @@ class MainActivity : AppCompatActivity() {
                                     val before = store.account?.server ?: ""
                                     store.account?.let { a -> store.saveAccount(a.copy(server = newServer)) }
                                     store.appendAudit(localActor(), "server_change", before, newServer)
-                                    AlertDialog.Builder(this@MainActivity)
+                                    FrostSheet(this@MainActivity)
                                         .setTitle("lightwalletd")
                                         .setMessage("chain: ${info.chainName}\nversion: ${info.version}\nheight: ${info.blockHeight}\nserver: $newServer")
                                         .setPositiveButton("OK", null).show()
@@ -3187,34 +3200,45 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showHowItWorks() {
-        AlertDialog.Builder(this)
-            .setTitle("Frost Wallet · shared treasury")
-            .setMessage(
-                "The spending key exists only as three shares.\n\n" +
-                    "Any two shares can authorize a transaction; the third device can be offline. " +
-                    "No single device, server or relay ever holds the full key. But a device that " +
-                    "holds two or more shares can move the funds alone: the app warns whenever " +
-                    "this device reaches the threshold. Keep one share per device for a real vault.\n\n" +
-                    "Review-first signing: the signing device receives the PCZT, inspects it " +
-                    "locally (recipient, amount, fee, outputs) and refuses unknown outputs. " +
-                    "Nothing is signed before you approve it, and each approval is single-use.\n\n" +
-                    "At rest each share is encrypted with Argon2id + XChaCha20 and sealed by the " +
-                    "Android Keystore. Using a share, exporting/importing one, deleting the vault " +
-                    "and changing security settings all require your device lock.\n\n" +
-                    "Roles (director, accountant, backup, auditor) are application policy. " +
-                    "Any M shares can still sign; auditors only lose the signing path in this app. " +
-                    "Cryptographic enforcement needs a policy key / nested threshold (not implemented).\n\n" +
-                    "This build is testnet-only.",
-            )
-            .setPositiveButton("Got it", null)
-            .show()
+        currentScreen = "how"
+        val back: () -> Unit = { if (store.hasWallet()) showSettings() else showWelcome() }
+        render(page(title = "How the vault works", backTo = back) {
+            addView(text(
+                "The spending key exists only as shares. Any threshold of them authorizes a payment; " +
+                    "no single phone, server or relay ever holds the whole key.",
+                15f, MUTED,
+            ))
+            listOf(
+                "Shares" to "Each participant keeps one share. A phone that holds as many shares as the " +
+                    "threshold can move the funds alone; the app warns when this phone does. Keep one " +
+                    "share per phone for a real vault.",
+                "Review first" to "The phone that signs receives the PCZT, decodes it itself (recipient, " +
+                    "amount, fee, outputs) and refuses unknown outputs. Nothing is signed before you " +
+                    "approve, and each approval is used once.",
+                "At rest" to "Each share is encrypted with Argon2id and XChaCha20 and sealed by the Android " +
+                    "Keystore. Using, exporting or importing a share, deleting the vault and changing " +
+                    "security settings all ask for the device lock.",
+                "Roles" to "Director, accountant, backup and auditor are application policy. Any threshold " +
+                    "of shares can still sign; an auditor only loses the signing path in this app. " +
+                    "Enforcing roles in cryptography needs a policy key or a nested threshold, which is " +
+                    "not implemented.",
+                "Network" to "This build is testnet only. Never use it with real funds.",
+            ).forEach { (heading, body) ->
+                addView(spacer(22))
+                addView(text(heading, 17f, TEXT, bold = true))
+                addView(spacer(6))
+                addView(text(body, 15f, MUTED))
+            }
+            addView(spacer(28))
+            addView(primary("Got it") { back() })
+        })
     }
 
     private fun confirmDelete() {
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Delete wallet?")
             .setMessage("This device's share, wallet database and account will be destroyed.\n\nWithout an exported participant backup this vault cannot be restored from this device. Funds stay on-chain but become unreachable if fewer than two shares remain.\n\nThis cannot be undone. The device lock is required.")
-            .setPositiveButton("Delete forever") { _, _ ->
+            .setDestructiveButton("Delete forever") { _, _ ->
                 requireUserAuth("Delete the vault from this device") {
                     store.forgetAll()
                     status = null
@@ -3375,7 +3399,7 @@ class MainActivity : AppCompatActivity() {
                 val r = relay.text.toString().trim()
                 val ph = pass.text.toString()
                 if (!SecurityBridge.bootstrapAvailable()) {
-                    AlertDialog.Builder(this@MainActivity)
+                    FrostSheet(this@MainActivity)
                         .setTitle("Roster-bound DKG unavailable")
                         .setMessage(
                             "This build does not expose dkgRunAuthenticatedBootstrap " +
@@ -3448,7 +3472,7 @@ class MainActivity : AppCompatActivity() {
                         } catch (t: Throwable) {
                             main.post {
                                 hideBusy()
-                                AlertDialog.Builder(this@MainActivity)
+                                FrostSheet(this@MainActivity)
                                     .setTitle("Key ceremony failed")
                                     .setMessage(errText(t))
                                     .setPositiveButton("OK", null)
@@ -3458,10 +3482,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (store.hasWallet()) {
-                    AlertDialog.Builder(this@MainActivity)
+                    FrostSheet(this@MainActivity)
                         .setTitle("Replace existing vault?")
                         .setMessage("This removes the local shares, database and account on this device. Export a backup of the old vault first if you plan to move funds.")
-                        .setPositiveButton("Replace") { _, _ ->
+                        .setDestructiveButton("Replace") { _, _ ->
                             requireUserAuth("Replace the existing vault") {
                                 store.forgetAll()
                                 run()
@@ -3490,13 +3514,13 @@ class MainActivity : AppCompatActivity() {
                     val r = relay.text.toString().trim()
                     val ph = pass.text.toString()
                     if (ph.length < 8) { toast("Passphrase must be at least 8 characters"); return@dangerOutline }
-                    AlertDialog.Builder(this@MainActivity)
+                    FrostSheet(this@MainActivity)
                         .setTitle("Legacy DKG (no roster)")
                         .setMessage(
                             "This creates a vault without identity bindings. It cannot be " +
                                 "used with the review-first signer and it replaces the current vault.",
                         )
-                        .setPositiveButton("Run legacy DKG") { _, _ ->
+                        .setDestructiveButton("Run legacy DKG") { _, _ ->
                             getSharedPreferences("zkf_wallet", MODE_PRIVATE).edit().putString("relay", r).apply()
                             runLegacyDkg(p, r, ph, initialN, initialT)
                         }
@@ -3555,7 +3579,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Throwable) {
                     main.post {
                         hideBusy()
-                        AlertDialog.Builder(this@MainActivity)
+                        FrostSheet(this@MainActivity)
                             .setTitle("Legacy DKG failed")
                             .setMessage(errText(e))
                             .setPositiveButton("OK", null)
@@ -3565,10 +3589,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (store.hasWallet()) {
-            AlertDialog.Builder(this@MainActivity)
+            FrostSheet(this@MainActivity)
                 .setTitle("Replace existing vault?")
                 .setMessage("This removes the local shares, database and account on this device.")
-                .setPositiveButton("Replace") { _, _ ->
+                .setDestructiveButton("Replace") { _, _ ->
                     requireUserAuth("Replace the existing vault") {
                         store.forgetAll()
                         run()
@@ -3646,7 +3670,7 @@ class MainActivity : AppCompatActivity() {
                     val ph = pass.text.toString()
                     if (ph.isEmpty()) { toast("Enter the room passphrase first"); return@inlineAction }
                     val room = distributedRoomId(ph)
-                    AlertDialog.Builder(this@MainActivity)
+                    FrostSheet(this@MainActivity)
                         .setTitle("Room id")
                         .setMessage("Compare this id on both phones. It is derived from the passphrase and is the only thing the relay sees.\n\n$room")
                         .setPositiveButton("Copy") { _, _ -> copy(room) }
@@ -3851,28 +3875,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSignerInspectionFailed(ctx: SignerContext, reason: String) {
         currentScreen = "signer_review"
-        render(page(title = "Check transaction", backTo = { confirmAbandonSignerRequest() }) {
-            addView(card {
-                addView(text("Inspection failed · approval disabled", 13f, DANGER, bold = true))
+        render(page(title = "Review payment", backTo = { confirmAbandonSignerRequest() }) {
+            addView(noticeCard(R.drawable.fw_card_danger) {
+                addView(text("This phone will not sign", 15f, DANGER, bold = true))
                 addView(spacer(6))
                 addView(text(
-                    "The PCZT could not be parsed locally, so this device cannot show what it " +
-                        "would sign. Nothing will be approved.",
-                    11f, MUTED,
+                    "The transaction could not be decoded here, so this phone cannot show what it " +
+                        "would sign. Approval is disabled.",
+                    13f, TEXT,
                 ))
                 addView(spacer(6))
-                addView(text(reason, 10f, DANGER, mono = true))
+                addView(text(reason, 12f, DANGER, mono = true))
             })
+            addView(spacer(18))
+            addView(noticeCard(R.drawable.fw_card) {
+                addView(FrostUi.detailRow(this@MainActivity, "Request", ReviewPolicy.shortHex(ctx.request.requestId)))
+                addView(FrostUi.detailRow(this@MainActivity, "From", "participant %02d".format(ctx.request.initiator)))
+                addView(FrostUi.detailRow(this@MainActivity, "Threshold", ctx.request.threshold.toString()))
+                addView(FrostUi.detailRow(this@MainActivity, "PCZT size", "${ctx.request.pczt.size} bytes"))
+            })
+            addView(spacer(22))
+            addView(primary("Reject request") { promptReject(ctx) })
             addView(spacer(10))
-            addView(card {
-                kv("Request", ReviewPolicy.shortHex(ctx.request.requestId))
-                kv("Initiator", "participant %02d".format(ctx.request.initiator))
-                kv("Threshold", ctx.request.threshold.toString())
-                kv("PCZT size", "${ctx.request.pczt.size} bytes")
-            })
-            addView(spacer(12))
-            addView(dangerOutline("Reject request") { promptReject(ctx) })
-            addView(spacer(8))
             addView(secondary("Back") { confirmAbandonSignerRequest() })
         })
     }
@@ -3944,13 +3968,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun promptReject(ctx: SignerContext) {
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Reject this request?")
             .setMessage(
                 "The initiator is told that this device refused to sign. " +
                     "No signature share is produced.",
             )
-            .setPositiveButton("Reject") { _, _ -> rejectSignerRequest(ctx, "rejected by signer") }
+            .setDestructiveButton("Reject") { _, _ -> rejectSignerRequest(ctx, "rejected by signer") }
             .setNegativeButton("Keep reviewing", null)
             .show()
     }
@@ -4002,10 +4026,10 @@ class MainActivity : AppCompatActivity() {
             showDistributedSigning()
             return
         }
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Leave without approving?")
             .setMessage("Leaving this screen rejects the request. No share is used.")
-            .setPositiveButton("Reject and close") { _, _ ->
+            .setDestructiveButton("Reject and close") { _, _ ->
                 rejectSignerRequest(ctx, "closed by signer without approval")
             }
             .setNegativeButton("Keep reviewing", null)
@@ -4014,26 +4038,34 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSignerApproved(ctx: SignerContext, view: SignerTxViewData, result: String) {
         currentScreen = "signer_done"
-        render(page(title = "Approved", backTo = { showDistributedSigning() }) {
-            addView(card {
-                addView(text("Your signature share was sent", 15f, GREEN, bold = true))
-                addView(spacer(8))
-                kv("Request", ReviewPolicy.shortHex(ctx.request.requestId))
-                kv("Recipient", ReviewPolicy.shortHex(view.recipient, 12, 8))
-                kv("Amount", ReviewPolicy.zec(view.amountZat))
-                kv("Fee", ReviewPolicy.zec(view.feeZat))
-                if (result.isNotBlank()) kv("Result", ReviewPolicy.shortHex(result, 12, 8))
+        render(page(title = "Signed", backTo = { showDistributedSigning() }) {
+            addView(iconCircle(R.drawable.fw_check_16, GREEN, 56).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
             })
-            addView(spacer(12))
+            addView(spacer(16))
+            addView(text("Your signature share was sent", 20f, TEXT, bold = true))
+            addView(spacer(6))
             addView(text(
-                "The initiator can now aggregate the threshold. This device cannot " +
-                    "broadcast on its own.",
-                11f, MUTED,
+                "The phone that built the payment can now combine the threshold and broadcast. " +
+                    "This phone cannot broadcast on its own.",
+                14f, MUTED,
             ))
-            addView(spacer(14))
-            addView(primary("Back to signing") { showDistributedSigning() })
-            addView(spacer(8))
-            addView(secondary("View history") { showHistory() })
+            addView(spacer(22))
+            addView(text(FrostFormat.zec(view.amountZat) + " ZEC", 32f, TEXT, mono = true).apply { letterSpacing = -0.03f })
+            if (view.recipient.isNotBlank()) {
+                addView(spacer(14))
+                addView(FrostUi.addressText(this@MainActivity, view.recipient))
+            }
+            addView(spacer(18))
+            addView(noticeCard(R.drawable.fw_card) {
+                addView(FrostUi.detailRow(this@MainActivity, "Fee", FrostFormat.zec(view.feeZat) + " ZEC"))
+                addView(FrostUi.detailRow(this@MainActivity, "Request", ReviewPolicy.shortHex(ctx.request.requestId)))
+                if (result.isNotBlank()) addView(FrostUi.detailRow(this@MainActivity, "Result", ReviewPolicy.shortHex(result, 12, 8)))
+            })
+            addView(spacer(24))
+            addView(primary("Done") { showDistributedSigning() })
+            addView(spacer(10))
+            addView(secondary(L.t("history")) { showHistory() })
         })
     }
 
@@ -4045,14 +4077,14 @@ class MainActivity : AppCompatActivity() {
         pass: String,
         out: TextView,
     ) {
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Legacy blind signer")
             .setMessage(
                 "This path signs whatever request arrives without showing the transaction " +
                     "and without an approved intent hash. It exists only for testnet " +
                     "diagnostics. Use the review-first signer for anything that matters.",
             )
-            .setPositiveButton("Run blind signer") { _, _ ->
+            .setDestructiveButton("Run blind signer") { _, _ ->
                 participateDistributedLegacy(participant, relay, pass, out)
             }
             .setNegativeButton("Cancel", null)
@@ -4101,7 +4133,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun askDistributedPass(prop: PcztProposal) {
         val pass = input("Room passphrase", password = true)
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Distributed 2-of-3 signing")
             .setMessage(
                 "The second signer must be waiting on the Signing screen with the same " +
@@ -4153,7 +4185,7 @@ class MainActivity : AppCompatActivity() {
             confirmedRosterHash = RosterAdoptions.state.confirmedHash(),
         )
         if (check is InitiatorCheck.Refused) {
-            AlertDialog.Builder(this)
+            FrostSheet(this)
                 .setTitle("Roster-bound signing refused")
                 .setMessage(check.reason)
                 .setPositiveButton("OK", null)
@@ -4251,7 +4283,7 @@ class MainActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 main.post {
                     hideBusy()
-                    AlertDialog.Builder(this@MainActivity)
+                    FrostSheet(this@MainActivity)
                         .setTitle("Sync failed")
                         .setMessage(errText(t))
                         .setPositiveButton("Retry") { _, _ -> doSync() }
@@ -4293,7 +4325,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAuthFailure(message: String) {
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Authorization failed")
             .setMessage("$message\n\nNothing was changed.")
             .setPositiveButton("OK", null)
@@ -4421,7 +4453,7 @@ class MainActivity : AppCompatActivity() {
             store.sealMode() != WalletStore.SealMode.LEGACY
         when (KeystorePolicy.action(status, legacyUsable)) {
             RecoveryAction.RETRY_AUTH -> {
-                val builder = AlertDialog.Builder(this)
+                val builder = FrostSheet(this)
                     .setTitle("Device lock required")
                     .setMessage(KeystorePolicy.message(status))
                     .setPositiveButton("Retry") { _, _ -> authorizeSecrets(reason, onRecovered) }
@@ -4440,7 +4472,7 @@ class MainActivity : AppCompatActivity() {
                 builder.show()
             }
 
-            RecoveryAction.USE_LEGACY_SEAL -> AlertDialog.Builder(this)
+            RecoveryAction.USE_LEGACY_SEAL -> FrostSheet(this)
                 .setTitle("Protected key unavailable")
                 .setMessage(
                     KeystorePolicy.message(status) + "\n\nA legacy sealed copy is still on this " +
@@ -4459,7 +4491,7 @@ class MainActivity : AppCompatActivity() {
                 .setNegativeButton("Cancel", null)
                 .show()
 
-            RecoveryAction.RESTORE_BACKUP -> AlertDialog.Builder(this)
+            RecoveryAction.RESTORE_BACKUP -> FrostSheet(this)
                 .setTitle("Vault key unusable")
                 .setMessage(
                     KeystorePolicy.message(status) +
@@ -4469,7 +4501,7 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton("OK", null)
                 .show()
 
-            RecoveryAction.WAIT_AND_RETRY -> AlertDialog.Builder(this)
+            RecoveryAction.WAIT_AND_RETRY -> FrostSheet(this)
                 .setTitle("Device lock locked out")
                 .setMessage(KeystorePolicy.message(status))
                 .setPositiveButton("Retry") { _, _ -> authorizeSecrets(reason, onRecovered) }
@@ -4744,10 +4776,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAddress(address: String) {
         if (address.isEmpty()) return
-        AlertDialog.Builder(this)
+        FrostSheet(this)
             .setTitle("Unified address")
-            .setMessage(address)
-            .setPositiveButton("Copy") { _, _ -> copy(address) }
+            .setView(FrostUi.addressText(this, address))
+            .setPositiveButton(L.t("copy")) { _, _ -> copy(address) }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -4938,7 +4970,7 @@ class MainActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 main.post {
                     hideBusy()
-                    AlertDialog.Builder(this@MainActivity)
+                    FrostSheet(this@MainActivity)
                         .setTitle("Operation failed")
                         .setMessage(humanError(t))
                         .setPositiveButton("OK", null)
