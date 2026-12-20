@@ -1,7 +1,9 @@
 package io.frostun.wallet
 
 import android.os.Bundle
+import android.view.ViewGroup
 import android.widget.TextView
+import androidx.core.content.res.ResourcesCompat
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import uniffi.frost_core_prototype.Share
@@ -28,9 +30,28 @@ class DiagnosticsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         tvState = findViewById(R.id.tv_state)
         tvOut = findViewById(R.id.tv_out)
+        applyFonts(findViewById(R.id.root))
         findViewById<MaterialButton>(R.id.btn_dkg).setOnClickListener { runTask("DKG") { doDkg() } }
         findViewById<MaterialButton>(R.id.btn_vault).setOnClickListener { runTask("VAULT") { doVault() } }
         findViewById<MaterialButton>(R.id.btn_sign).setOnClickListener { runTask("FROST sign") { doSign() } }
+    }
+
+    /**
+     * Geist in code: android:fontFamily="@font/…" in XML is ignored before API 26,
+     * and minSdk is 24. Buttons and the title are semibold, the output mono.
+     */
+    private fun applyFonts(root: ViewGroup) {
+        val regular = ResourcesCompat.getFont(this, R.font.geist_regular)
+        val semibold = ResourcesCompat.getFont(this, R.font.geist_semibold)
+        val mono = ResourcesCompat.getFont(this, R.font.geist_mono_regular)
+        for (i in 0 until root.childCount) {
+            val v = root.getChildAt(i) as? TextView ?: continue
+            v.typeface = when {
+                v is MaterialButton || i == 0 -> semibold
+                v.id == R.id.tv_out -> mono
+                else -> regular
+            }
+        }
     }
 
     private fun ensureShares(): List<Share> {
@@ -99,7 +120,8 @@ class DiagnosticsActivity : AppCompatActivity() {
     }
 
     private fun runTask(label: String, body: () -> String) {
-        tvState.text = "Running $label… (Rust compute)"
+        tvState.text = "Running $label in Rust…"
+        tvState.setTextColor(getColor(R.color.fw_text2))
         exec.execute {
             val t0 = System.currentTimeMillis()
             try {
@@ -107,11 +129,13 @@ class DiagnosticsActivity : AppCompatActivity() {
                 runOnUiThread {
                     tvOut.text = "[$label] OK in ${System.currentTimeMillis() - t0} ms\n\n$out"
                     tvState.text = "$label done"
+                    tvState.setTextColor(getColor(R.color.fw_green))
                 }
             } catch (t: Throwable) {
                 runOnUiThread {
                     tvOut.text = "[$label] ERROR\n\n${t.message}\n\n${t.stackTraceToString().take(1500)}"
                     tvState.text = "$label failed"
+                    tvState.setTextColor(getColor(R.color.fw_red))
                 }
             }
         }

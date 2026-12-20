@@ -72,13 +72,19 @@ Trust boundaries: the relay is untrusted for content (requests are encrypted wit
 
 ## Design
 
-Monochrome dark UI, Geist with Geist Mono for every number, pill buttons, review-first screens. Tokens, components and screen decisions: `docs/design/DESIGN_SYSTEM.md`; Android factories in `ui/FrostUi.kt`.
+Monochrome dark UI after the Fold wallet prototype: Geist with Geist Mono for every number, pill buttons, grouped lists, bottom sheets for every dialog, review-first screens. Tokens, components and screen decisions: `docs/design/DESIGN_SYSTEM.md`; Android factories in `ui/FrostUi.kt`.
 
 <p>
 <img src="docs/design/screenshots/home.png" width="240" alt="Home">
 <img src="docs/design/screenshots/send.png" width="240" alt="Send">
 <img src="docs/design/screenshots/review.png" width="240" alt="Signer review">
 <img src="docs/design/screenshots/review-refused.png" width="240" alt="Signer review, refused">
+</p>
+<p>
+<img src="docs/design/screenshots/history.png" width="240" alt="History">
+<img src="docs/design/screenshots/settings.png" width="240" alt="Settings">
+<img src="docs/design/screenshots/participants.png" width="240" alt="Participants">
+<img src="docs/design/screenshots/sheet-delete.png" width="240" alt="Delete sheet">
 </p>
 
 Rendered with Robolectric from the app code and a seeded test vault, not phone captures.
@@ -159,4 +165,4 @@ Parts of the implementation and documentation were produced with AI assistance (
 
 ## Licenses
 
-Original code: MIT (see `LICENSE`). Dependencies keep their own licenses: `librustzcash`/`orchard` (MIT/Apache-2.0), `reddsa`/`frost-core` (MIT/Apache-2.0), Manrope font (SIL OFL 1.1), Unstoppable design references used with attribution. No upstream code is vendored except the documented `walletkit-patch` shim.
+Original code: MIT (see `LICENSE`). Dependencies keep their own licenses: `librustzcash`/`orchard` (MIT/Apache-2.0), `reddsa`/`frost-core` (MIT/Apache-2.0), Geist and Geist Mono fonts (SIL OFL 1.1), Unstoppable design references used with attribution. No upstream code is vendored except the documented `walletkit-patch` shim.

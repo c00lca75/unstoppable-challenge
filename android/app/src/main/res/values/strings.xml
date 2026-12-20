@@ -1,9 +1,10 @@
 <resources>
     <string name="app_name">Frost Wallet</string>
-    <string name="title">Frost Wallet</string>
-    <string name="subtitle">Shared treasury · FROST threshold · testnet</string>
-    <string name="run_dkg">1 · Run DKG (2-of-3)</string>
-    <string name="show_vault">2 · Derive Orchard view (address)</string>
-    <string name="run_sign">3 · FROST sign + verify (2 signers)</string>
+    <string name="title">Core diagnostics</string>
+    <string name="subtitle">Runs the Rust FROST core on this phone: a 2-of-3 DKG, the Orchard viewing key and one threshold signature. Test keys only; no network, no funds.</string>
+    <string name="run_dkg">Run DKG, 2 of 3</string>
+    <string name="show_vault">Derive the Orchard view</string>
+    <string name="run_sign">Sign and verify with 2 signers</string>
+    <string name="output">Output</string>
     <string name="idle">Ready. All cryptography runs in Rust via UniFFI.</string>
 </resources>

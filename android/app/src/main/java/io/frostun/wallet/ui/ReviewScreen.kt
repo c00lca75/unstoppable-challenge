@@ -143,7 +143,7 @@ object ReviewScreen {
             val tech = FrostUi.card(ctx)
             tech.addView(FrostUi.caption(ctx, "Technical details"))
             for ((k, v) in m.technical) tech.addView(FrostUi.detailRow(ctx, k, v).apply {
-                (getChildAt(1) as? TextView)?.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                (getChildAt(1) as? TextView)?.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             })
             content.addView(tech, lp(ctx, top = 10f))
         }

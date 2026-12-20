@@ -75,6 +75,7 @@ All screens are built in code, so the components are factories in
 | Status chip | `chip(ctx, "testnet", outline = true, mono = true)` |
 | Onboarding progress | `stepDots(ctx, total = 4, current = 1)` |
 | PIN | `pinDots(ctx, filled = 3)` |
+| Dialog | `FrostSheet(ctx)`: a bottom sheet with the `AlertDialog.Builder` calls (see below) |
 
 The rules have no Android dependency and live in `FrostFormat.kt`
 (`zec`, `signedZec`, `groupHex`, `shortAddress`, `addressParts`), covered by `FrostFormatTest`.
@@ -83,7 +84,8 @@ XML resources: `res/values/colors.xml` (`fw_*`, both sets), `dimens.xml`, `theme
 (`Theme.FrostWallet` dark, `Widget.FrostWallet.Button[.Secondary|.Danger]`,
 `TextAppearance.FrostWallet.*`, plus `Theme.FrostWallet.Light`, which is not applied yet),
 `res/font/geist*.xml`, and drawables `fw_btn_primary`, `fw_btn_secondary`, `fw_card*`, `fw_field`,
-`fw_chip*`, `fw_nav_bar`, `fw_fab`, `fw_avatar`, `fw_pin_dot_*` and `fw_sheet`. The theme makes every
+`fw_chip*`, `fw_nav_bar`, `fw_fab`, `fw_avatar`, `fw_pin_dot_*`, `fw_sheet`, `fw_sheet_top`
+(the bottom sheet: rounded top, hairline border) and `fw_btn_danger` (red pill). The theme makes every
 `MaterialButton` an inverted 52dp pill without changing the code that creates it.
 
 ## Screens
@@ -218,6 +220,53 @@ with an optional inline action and caption).
 - Password fields keep Geist: `input()` sets the typeface after the input type, which Android
   otherwise resets to monospace.
 
+Lists use two helpers in `MainActivity`: `listRow` (icon in a circle or a mono number badge,
+title, subtitle, a right-hand value in Geist Mono with an optional second line, chevron when the
+row opens something) and `listGroup` (rows on one card, divided by hairlines). `iconCircle`
+draws the 40dp circle.
+
+- History: three groups, Pending, Transactions and Invoices. Each row has a direction icon,
+  the counterparty or memo, the signed amount in mono (green for received) and the state under
+  it; pull to refresh. Empty state: an icon, one sentence and Receive.
+- Transaction: the signed amount at 36 sp, the fiat line, a state chip ("Confirmed · block …"),
+  the memo, details in a card, and the transaction id in mono with an inline Copy.
+- Settings: Vault rows (Participants, Signing, Roles and audit log, Device identities and
+  roster), the server field with "Test and save", language and currency as segmented pills, a
+  Security card, About rows (How the vault works, Diagnostics) and a danger zone with a red
+  outlined "Delete the vault from this phone", which opens the red delete sheet.
+- Participants: "2 of 3" in mono, one row per participant with its slot badge (filled for this
+  phone) and role, then Shares (roster, import, export) and Keys.
+- Roles and audit: a yellow card saying roles are application policy, participant rows that open
+  the role sheet, and the local audit log with its chain check.
+- Signing: how many signing shares this phone holds, "Co-sign a payment", a row to the roles,
+  and the recent sessions parsed from the local signing log.
+- Device identities: this phone's whole fingerprint in groups of four (it is compared out of
+  band, so it is no longer cut), relay and room passphrase, "Adopt this phone into the roster",
+  "Load roster", then the roster as a summary card and slot rows with badges. Adoption and the
+  confirmation logic are unchanged.
+
+Every dialog is a `FrostSheet` (`ui/FrostSheet.kt`). It keeps the `AlertDialog.Builder` calls
+(`setTitle`, `setMessage`, `setView`, `setItems`, `setPositiveButton`, `setNeutralButton`,
+`setNegativeButton`, `setCancelable`, `show`) and adds `setDestructiveButton`, so a call site
+changes one word. It opens a bottom sheet, fully expanded: a handle, the title at 20 sp, the
+message in secondary text, the custom view or the items as rows on a card, and full-width pill
+buttons, the main one first. Destructive actions (Delete forever, Replace, Reject, Run legacy
+DKG) use the red pill. Every button closes the sheet before its action runs.
+
+- How the vault works is a page now, not a dialog: Shares, Review first, At rest, Roles and
+  Network as short sections, then "Got it".
+- The address sheet shows the whole address with strong ends, then Copy and Close.
+- The signer's result pages use the review layout. Signed: a green check, "Your signature share
+  was sent", the amount, the recipient and the details, then Done and History. Refused before
+  review (the PCZT could not be decoded): a red card "This phone will not sign" with the reason
+  in mono, the request details, then "Reject request" and Back. The sender's equivalent
+  (`renderOwnReviewUnavailable`) uses the same card.
+- The busy overlay dims the screen and shows one card with a spinner and the step in words.
+- Diagnostics (`DiagnosticsActivity`, `res/layout/activity_main.xml`) uses the tokens too: the
+  title, a muted status card that turns green or red, one primary and two secondary pills, and
+  the output in mono on a card. Fonts are set in code there, because `android:fontFamily` with
+  a font resource is ignored before API 26 and minSdk is 24.
+
 ## Screens as rendered
 
 Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi) from the real
@@ -235,9 +284,32 @@ Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi)
 |---|---|---|---|
 | ![Receive](screenshots/receive.png) | ![Invoice](screenshots/invoice.png) | ![Welcome](screenshots/welcome.png) | ![Create](screenshots/create.png) |
 
-| Restore view-only | Set up across phones | Co-sign a payment |
-|---|---|---|
-| ![Restore](screenshots/restore.png) | ![Distributed](screenshots/distributed.png) | ![Co-sign](screenshots/cosign.png) |
+| Restore view-only | Set up across phones | Co-sign a payment | Signed |
+|---|---|---|---|
+| ![Restore](screenshots/restore.png) | ![Distributed](screenshots/distributed.png) | ![Co-sign](screenshots/cosign.png) | ![Signed](screenshots/signer-done.png) |
+
+| History | No history yet | Transaction | Settings |
+|---|---|---|---|
+| ![History](screenshots/history.png) | ![Empty](screenshots/history-empty.png) | ![Transaction](screenshots/tx-detail.png) | ![Settings](screenshots/settings.png) |
+
+| Participants | Roles and audit | Signing | Device identities |
+|---|---|---|---|
+| ![Participants](screenshots/participants.png) | ![Roles](screenshots/roles.png) | ![Signing](screenshots/signing.png) | ![Roster](screenshots/roster.png) |
+
+| Delete sheet | Export sheet | Role sheet | Address sheet |
+|---|---|---|---|
+| ![Delete](screenshots/sheet-delete.png) | ![Export](screenshots/sheet-export.png) | ![Role](screenshots/sheet-role.png) | ![Address](screenshots/sheet-address.png) |
+
+| Signer, cannot decode | Sender, cannot decode | How the vault works | Working |
+|---|---|---|---|
+| ![Signer failed](screenshots/signer-failed.png) | ![Sender failed](screenshots/review-unavailable.png) | ![How](screenshots/how.png) | ![Busy](screenshots/busy.png) |
+
+| Diagnostics |
+|---|
+| ![Diagnostics](screenshots/diagnostics.png) |
+
+Sheets are drawn over the screen they open from with the dim scrim, as on a phone. The busy
+spinner does not animate under Robolectric, so that card shows only its text.
 
 The Send shots ran the address and amount checks through the real Rust core
 (`libfrost_core_prototype.so` built for the host with `--features wallet`, loaded through JNA).
@@ -245,15 +317,16 @@ The Send shots ran the address and amount checks through the real Rust core
 ## Porting status
 
 - Done: tokens, fonts (Geist, Geist Mono; Manrope removed), drawables and theme in `res/`.
-  `MainActivity` takes every colour from `fw_*` resources; its shared helpers (`text`, `card`,
-  `primary`, `secondary`, `input`, `chip`, `sectionLabel`, tab bar, busy overlay) follow the
-  design, so every screen picks it up. All-caps micro labels became sentence case, and text is
-  never smaller than 12 sp. Home: balance in Geist Mono, whole address with strong ends,
-  floating pill tab bar. Send form: sections with inline actions, live checks and a disabled
-  button that says why. Receive and Invoice: QR tile, whole address or link, inline Copy, Share.
-  Welcome as option rows; Set up on this phone, Restore view-only, Set up across phones and
-  Co-sign a payment as checked forms.
-  Signer's and sender's review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
-- Not done: History, Settings, participants, roles and the roster keep
-  their old layouts with the new styling; the light theme (`Theme.FrostWallet.Light`) is
-  defined but not applied.
+  `MainActivity` takes every colour from `fw_*` resources; there are no hard-coded colours left
+  in Kotlin. All-caps micro labels became sentence case, and no text is smaller than 12 sp (the
+  tab bar labels included). Every screen in the app follows the design: Home, Send, both
+  reviews and the progress, Receive and Invoice, onboarding (Welcome, Set up on this phone,
+  Restore view-only, Set up across phones), Co-sign a payment and the signer's results,
+  History and the transaction, Settings, Participants, Roles and audit, Signing, Device
+  identities, How the vault works, the busy overlay and Diagnostics. Every dialog is a
+  `FrostSheet`. The old `card`, `chip`, `kv` and `dangerButton` helpers are gone.
+- Not done: the light theme (`Theme.FrostWallet.Light`) is defined but not applied, because
+  `MainActivity` still reads the dark colours once at start-up. Toasts and the system
+  biometric prompt keep the platform look. Nothing here was checked on a phone or with a
+  Gradle build: the screens were compiled with `kotlinc` against the AndroidX jars and rendered
+  with Robolectric.

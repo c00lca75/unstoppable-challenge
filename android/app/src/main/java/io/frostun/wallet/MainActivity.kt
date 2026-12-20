@@ -523,23 +523,6 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-    private fun dangerButton(label: String, onClick: () -> Unit): View =
-        MaterialButton(this).apply {
-            text = label
-            textSize = 14f
-            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_semibold)
-            setTextColor(INK)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(DANGER)
-            cornerRadius = dp(26)
-            insetTop = 0
-            insetBottom = 0
-            isAllCaps = false
-            setOnClickListener { onClick() }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
-            )
-        }
-
     private fun showDashboard(autoSync: Boolean = true) {
         val acc = store.account
         if (acc == null) { showWelcome(); return }
@@ -1869,10 +1852,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderOwnReviewUnavailable(reason: String) {
         render(page(title = "Review payment", backTo = { showSend(restore = true) }) {
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundResource(R.drawable.fw_card_danger)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+            addView(noticeCard(R.drawable.fw_card_danger) {
                 addView(text("This phone will not sign", 15f, DANGER, bold = true))
                 addView(spacer(6))
                 addView(text(
@@ -2129,10 +2109,10 @@ class MainActivity : AppCompatActivity() {
             walletHistory(store.dbPath)
         } catch (t: Throwable) {
             render(navPage("history", L.t("history"), onRefresh = { syncQuiet(force = true) }) {
-                addView(card {
-                    addView(text("Could not read history", 15f, TEXT, bold = true))
+                addView(noticeCard(R.drawable.fw_card_danger) {
+                    addView(text("Could not read history", 15f, DANGER, bold = true))
                     addView(spacer(6))
-                    addView(text(humanError(t), 12f, MUTED))
+                    addView(text(humanError(t), 13f, TEXT))
                 })
             })
             return
@@ -4709,7 +4689,7 @@ class MainActivity : AppCompatActivity() {
             val selected = key == current
             val item = TextView(this).apply {
                 text = label
-                textSize = 11f
+                textSize = 12f
                 gravity = Gravity.CENTER
                 maxLines = 1
                 typeface = sans(selected)
@@ -4815,14 +4795,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun card(body: LinearLayout.() -> Unit): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.fw_card)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            body()
-        }
-
     private fun sans(bold: Boolean): android.graphics.Typeface? =
         ResourcesCompat.getFont(this, if (bold) R.font.geist_semibold else R.font.geist_regular)
 
@@ -4835,15 +4807,6 @@ class MainActivity : AppCompatActivity() {
             if (mono) fontFeatureSettings = "tnum"
             setLineSpacing(0f, 1.2f)
         }
-
-    private fun chip(label: String): View = TextView(this).apply {
-        text = label
-        textSize = 12f
-        setTextColor(MUTED)
-        typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_medium)
-        setPadding(dp(10), dp(5), dp(10), dp(5))
-        setBackgroundResource(R.drawable.fw_chip)
-    }
 
     private fun spacer(h: Int): View = View(this).apply {
         layoutParams = LinearLayout.LayoutParams(1, dp(h))
@@ -4912,15 +4875,6 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-    private fun LinearLayout.kv(k: String, v: String) {
-        addView(LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(text(k, 12f, MUTED), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(text(v, 12f, TEXT, mono = true))
-            setPadding(0, dp(2), 0, dp(2))
-        })
-    }
-
     private fun input(hint: String, password: Boolean = false, mono: Boolean = false): EditText =
         EditText(this).apply {
             this.hint = hint
@@ -4944,19 +4898,23 @@ class MainActivity : AppCompatActivity() {
         val box = if (quiet) View(this).apply {
             contentDescription = message
             announceForAccessibility(message)
-        } else LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(BG, 0xEB))
-            addView(ProgressBar(this@MainActivity).apply {
-                indeterminateTintList = android.content.res.ColorStateList.valueOf(TEXT)
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = message
-                setTextColor(TEXT)
-                textSize = 13f
-                setPadding(dp(24), dp(14), dp(24), 0)
-                gravity = Gravity.CENTER
+        } else FrameLayout(this).apply {
+            // Dimmed screen with one floating card: spinner and what is happening.
+            setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(BG, 0xD9))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setBackgroundResource(R.drawable.fw_card)
+                setPadding(dp(24), dp(22), dp(24), dp(20))
+                addView(ProgressBar(this@MainActivity).apply {
+                    indeterminateTintList = android.content.res.ColorStateList.valueOf(TEXT)
+                }, LinearLayout.LayoutParams(dp(28), dp(28)))
+                addView(text(message, 14f, TEXT).apply {
+                    gravity = Gravity.CENTER
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(14) })
+            }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+                leftMargin = dp(40); rightMargin = dp(40)
             })
         }
         overlay = box
