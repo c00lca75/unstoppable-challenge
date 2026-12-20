@@ -308,6 +308,7 @@ fn bootstrap_roster_then_authenticated_dkg() {
         .map(|_| tempfile::tempdir().expect("tempdir"))
         .collect();
 
+    let started = std::time::Instant::now();
     let mut handles = Vec::new();
     for slot in 0..max_signers as usize {
         let url = url.clone();
@@ -332,6 +333,13 @@ fn bootstrap_roster_then_authenticated_dkg() {
         .into_iter()
         .map(|h| h.join().expect("join").expect("bootstrap dkg"))
         .collect();
+    // The roster exchange ends once every other slot has answered. It used to
+    // wait for its own hello as well, i.e. always the full 40 s timeout.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "bootstrap ran to its timeout: {:?}",
+        started.elapsed()
+    );
     let aks: Vec<String> = shares.iter().map(|s| s.group_key_hex()).collect();
     assert!(aks.windows(2).all(|w| w[0] == w[1]));
 

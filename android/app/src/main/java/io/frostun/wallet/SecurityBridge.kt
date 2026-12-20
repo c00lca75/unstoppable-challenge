@@ -387,11 +387,23 @@ object SecurityBridge {
             } catch (_: Throwable) {
                 return@forEach
             }
-            cls.methods.firstOrNull { it.name == name && it.parameterCount == arity }
+            cls.methods.firstOrNull { jvmNameMatches(it.name, name) && it.parameterCount == arity }
                 ?.let { return it }
         }
         return null
     }
+
+    /**
+     * Kotlin mangles the JVM name of a function that takes an unsigned type
+     * (UShort, ULong): `dkgRunAuthenticatedBootstrap(participant: UShort, …)`
+     * compiles to `dkgRunAuthenticatedBootstrap-d8ESq_o(short, …)`. Matching
+     * only the plain name found none of them, so distributed setup, roster
+     * adoption and every PCZT signing call reported "not available" (seen on
+     * an emulator). The suffix after '-' is the mangling hash; [adapt] already
+     * narrows Int to the underlying short.
+     */
+    fun jvmNameMatches(jvmName: String, name: String): Boolean =
+        jvmName == name || (jvmName.startsWith("$name-") && jvmName.indexOf('-', name.length + 1) < 0)
 
     private fun call(name: String, args: List<Any?>): Any? {
         val method = findMethod(name, args.size) ?: throw FfiUnavailable(

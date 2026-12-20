@@ -2099,7 +2099,10 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// Collect validated roster hellos until `target` distinct slots are known.
+/// Collect validated roster hellos from the *other* participants until
+/// `target` distinct slots are known. Our own hello is never returned (the
+/// relay echo is skipped in `RosterHello::from_message`), so callers count
+/// themselves out: `target` and `quorum` are numbers of other devices.
 ///
 /// `quorum` allows stopping early once that many slots are known and a short
 /// settle window has passed (adoption); `None` means "wait for all `target`
@@ -2254,7 +2257,9 @@ pub fn dkg_run_authenticated_bootstrap(
         roster_hello::PURPOSE_BOOTSTRAP,
         &ceremony_id,
         max_signers,
-        max_signers as usize,
+        // Everyone but us. Counting ourselves made the loop wait for a hello
+        // that never comes, so every bootstrap ran to its full timeout.
+        max_signers as usize - 1,
         None,
         deadline,
     )?;
@@ -2464,8 +2469,9 @@ pub fn roster_adopt(
         roster_hello::PURPOSE_ADOPT,
         &ceremony_id,
         max_signers,
-        max_signers as usize,
-        Some(threshold),
+        max_signers as usize - 1,
+        // A quorum of `threshold` devices includes this one.
+        Some(threshold - 1),
         deadline,
     )?;
     for (slot, hello) in collected {

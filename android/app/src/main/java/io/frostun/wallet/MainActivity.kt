@@ -503,7 +503,7 @@ class MainActivity : AppCompatActivity() {
             raw.contains("transport error") || raw.contains("Connection refused") || raw.contains("timed out") ->
                 "Cannot reach the server. Check the connection and retry."
             raw.contains("relay timeout") ->
-                "The second participant did not respond in time."
+                "Another participant did not respond in time. Start every phone again within a minute of each other."
             raw.contains("Vault shares are locked") ->
                 "Confirm it's you with the device lock first."
             raw.contains("is not available in this build") ->
@@ -4282,8 +4282,12 @@ class MainActivity : AppCompatActivity() {
                 val st = walletSync(store.dbPath, acc.server)
                 main.post {
                     hideBusy()
+                    // Same bookkeeping as the quiet sync: a manual sync that works
+                    // clears the error line left by an earlier failed attempt.
+                    syncError = null
                     status = st
-                    showDashboard()
+                    saveStatus(st)
+                    showDashboard(autoSync = false)
                 }
             } catch (t: Throwable) {
                 main.post {

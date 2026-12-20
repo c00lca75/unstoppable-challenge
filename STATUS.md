@@ -71,14 +71,16 @@ Defect fixed: 12 Rust tests read fixtures from `/home/cabbit/...`; they now use 
 | Check | Result |
 |---|---|
 | Rust core for Android: `ABIS=x86_64 bash android/build_native.sh` (cargo-ndk 4.1.2, NDK 26.3) | VERIFIED — `libfrost_core_prototype.so` (x86_64) built into `jniLibs/` (git-ignored) and packed into the APK |
-| Gradle `assembleDebug testDebugUnitTest lintDebug` | VERIFIED — build successful, **104 unit tests passed** (3 new in `BiometricGateTest`), lint **0 errors** |
+| Gradle `assembleDebug testDebugUnitTest lintDebug` | VERIFIED — build successful, **107 unit tests passed** (new: `BiometricGateTest`, `SecurityBridgeLookupTest`), lint **0 errors** |
 | Robolectric renders (`docs/design/screenshots/`) | VERIFIED — 12 render tests pass; the delete sheet re-rendered with its new title |
 | Android 11 emulator (x86_64, Pixel 5 profile, software rendering), PIN set | VERIFIED — APK installed and run |
 | "Set up on this phone": DKG in Rust, share sealed behind the device lock | VERIFIED after the fix below — system PIN prompt shown, Settings reports "device-lock bound Keystore key" |
 | Diagnostics on the device: 2-of-3 DKG, Orchard view, RedPallas threshold signature | VERIFIED — `RESULT: PASS` |
 | Dark and light themes on the device, switch in Settings → Appearance | VERIFIED — screens recreated in the new theme, status and navigation bar icons follow it |
-| Sync with testnet lightwalletd | NOT VERIFIED here — the emulator has no route to the server from this environment ("Cannot reach the server") |
-| Screenshots from the device | 12 in `docs/design/screenshots/device-*.png`, listed in `DESIGN_SYSTEM.md` → "On an emulator" |
+| Sync with testnet lightwalletd | VERIFIED — through a local h2c→TLS gRPC bridge on the host (the emulator has no direct route out of this environment), set as the server in Settings: import, sync to tip 4 764 799, address, balance 0, invoice |
+| Set up across phones (roster-bound bootstrap DKG over `zkf-relay`) | VERIFIED — emulator as slot 01, slots 02 and 03 run by the Rust core on the host; one group key on all three, share sealed behind the device lock, roster on the phone shows the host identities |
+| Payment signed between phones | NOT VERIFIED — the initiator refuses a PCZT that does not spend the vault, and the new vault has no testnet funds |
+| Screenshots from the device | 23 in `docs/design/screenshots/device-*.png`, listed in `DESIGN_SYSTEM.md` → "On an emulator" |
 
 Defects found on the emulator and fixed:
 
@@ -98,6 +100,18 @@ Defects found on the emulator and fixed:
 - After a dark/light switch Settings reopened at the top; it now keeps its scroll position.
 - The delete sheet said "Delete wallet?" under a "Delete the vault" button; it now says
   "Delete the vault?".
+- **Distributed setup, roster adoption and PCZT signing were unreachable from the app.**
+  `SecurityBridge` found the generated UniFFI functions by exact JVM name, but Kotlin mangles
+  functions with unsigned parameters (`dkgRunAuthenticatedBootstrap-d8ESq_o`), so the app
+  reported "Roster-bound DKG unavailable". It now accepts the mangled form;
+  `SecurityBridgeLookupTest` checks every roster-bound call against the compiled bindings
+  (fails without the fix).
+- **Every roster exchange ran to its timeout (Rust core).** `collect_roster_hellos` was asked
+  for `max_signers` hellos from the other devices, which can only send `max_signers - 1`; the
+  adoption quorum had the same off-by-one. The bootstrap test now asserts it ends early
+  (41 s → 2 s); `cargo test --features wallet`: all pass.
+- A successful manual sync left the previous "Sync error" line; the relay-timeout message
+  said "second participant" in any vault size.
 
 ## Known gaps
 

@@ -338,10 +338,12 @@ spinner does not animate under Robolectric, so that card shows only its text.
 
 The debug APK with the Rust core built for x86_64 (`cargo ndk`, see `android/build_native.sh`),
 on an Android 11 emulator (Pixel 5 profile, 1080×2340, software rendering). The vault was made
-with "Set up on this phone" and sealed behind the device lock (PIN prompt drawn by Android). The
-emulator cannot reach lightwalletd from this environment, so the balance shows a dash, the
-address waits for the first sync and Sync fails with a plain sentence. Diagnostics ran a 2-of-3
-DKG and a RedPallas threshold signature in the Rust core on the device: `RESULT: PASS`.
+with "Set up on this phone" and sealed behind the device lock (PIN prompt drawn by Android).
+Diagnostics ran a 2-of-3 DKG and a RedPallas threshold signature in the Rust core on the device:
+`RESULT: PASS`.
+
+First without a server: the balance shows a dash, the address waits for the first sync and
+Sync fails with a plain sentence.
 
 | Welcome | Home | Receive, no address yet | Sync failed |
 |---|---|---|---|
@@ -354,6 +356,33 @@ DKG and a RedPallas threshold signature in the Rust core on the device: `RESULT:
 | Home, light | Send, light | Receive, light | Settings, light |
 |---|---|---|---|
 | ![Home, light](screenshots/device-light-home.png) | ![Send, light](screenshots/device-light-send.png) | ![Receive, light](screenshots/device-light-receive.png) | ![Settings, light](screenshots/device-light-settings.png) |
+
+Then synced with testnet lightwalletd (`testnet.zec.rocks`, reached from the emulator through a
+local gRPC bridge set as the server in Settings, chain tip 4 764 799): the vault's own address,
+a zero balance with the synced block line, a QR on Receive, a ZIP-321 invoice and the invoice in
+History.
+
+| Home, synced | Receive | Invoice | History |
+|---|---|---|---|
+| ![Home, synced](screenshots/device-synced-home.png) | ![Receive](screenshots/device-synced-receive.png) | ![Invoice](screenshots/device-invoice.png) | ![History](screenshots/device-history-invoice.png) |
+
+And set up across phones: the emulator as participant 01, participants 02 and 03 run by the same
+Rust core on the host, all through a local `zkf-relay`. The roster-bound key ceremony finished
+with one group key on all three, the share was sealed behind the device lock, and the roster on
+the phone lists the host participants' identities.
+
+| Set up across phones | Home, distributed | Participants | Roster |
+|---|---|---|---|
+| ![Set up across phones](screenshots/device-distributed.png) | ![Home, distributed](screenshots/device-distributed-home.png) | ![Participants](screenshots/device-participants.png) | ![Roster](screenshots/device-roster.png) |
+
+| Send, synced | Signing | Co-sign, waiting |
+|---|---|---|
+| ![Send](screenshots/device-send-synced.png) | ![Signing](screenshots/device-signing.png) | ![Co-sign](screenshots/device-cosign-waiting.png) |
+
+Not run on the device: a payment between phones (the sender's review and progress, the signer's
+review and its results). The initiating phone refuses a PCZT that does not spend the vault's
+funds, and a new testnet vault has none; no faucet is reachable from here. Those screens are in
+the Robolectric renders above.
 
 Fonts, sizes, spacing and colours match the Robolectric renders. What only the device showed,
 now fixed:
@@ -373,6 +402,16 @@ now fixed:
   as every other error sheet.
 - After switching between dark and light, Settings came back scrolled to the top. It keeps its
   place now.
+- A manual sync that worked kept the "Sync error" line of an earlier failed attempt.
+- "Set up across phones" always answered "Roster-bound DKG unavailable", and roster adoption and
+  every PCZT signing call were refused the same way: the bridge looked the generated functions
+  up by name, and Kotlin mangles the JVM name of a function with unsigned parameters
+  (`dkgRunAuthenticatedBootstrap-d8ESq_o`). Fixed in `SecurityBridge`, with a test that looks
+  every roster-bound call up in the compiled bindings.
+- In the Rust core the roster exchange waited for a hello from the phone itself, which never
+  comes, so every ceremony ran to its full timeout (3 minutes in the app) and phones started
+  with different timeouts fell out of step. It now ends when the other phones have answered
+  (`collect_roster_hellos`; the bootstrap test went from 41 s to 2 s and now checks it).
 
 The Send shots ran the address and amount checks through the real Rust core
 (`libfrost_core_prototype.so` built for the host with `--features wallet`, loaded through JNA).
@@ -391,12 +430,12 @@ The Send shots ran the address and amount checks through the real Rust core
   The old `card`, `chip`, `kv` and `dangerButton` helpers are gone, and so is the legacy blind
   signer, which had no entry point in the app.
 - Checked: `gradle assembleDebug testDebugUnitTest lintDebug` (Gradle 8.7, AGP 8.5.2, SDK 34):
-  build successful, 104 unit tests, lint 0 errors. Robolectric renders of every screen in the
+  build successful, 107 unit tests, lint 0 errors. Robolectric renders of every screen in the
   dark theme and of the main screens in the light theme. The APK with the Rust core on an
   Android 11 emulator, both themes (see "On an emulator").
 - Outside the app's reach: the device-lock prompt (BiometricPrompt and the device credential
   screen) is drawn by Android. The app keeps it on purpose: the Keystore key that seals the
   shares only opens after that system check, and an in-app PIN pad would be weaker.
-- Not checked: a real phone (fingerprint or face unlock, a real GPU, gestures), and screens
-  that need the network or several phones: a synced balance, signing between phones, the relay.
-  Those are covered by the Robolectric renders above, with a seeded vault.
+- Not checked: a real phone (fingerprint or face unlock, a real GPU, gestures), and a payment
+  signed between phones (needs testnet funds). Those screens are covered by the Robolectric
+  renders above, with a seeded vault.
