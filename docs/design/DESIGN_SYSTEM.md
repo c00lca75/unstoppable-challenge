@@ -201,6 +201,23 @@ Onboarding:
 - Restore view-only: Paste, a multi-line mono field, a live "n / 192" counter, and the button
   disabled until the key is 192 hex characters (spaces and line breaks are ignored).
 
+Distributed setup and co-signing use two more helpers: `segmented` (equal pills, one selected,
+for the vault shape and the participant number) and `labelled` (a section label above a field,
+with an optional inline action and caption).
+
+- Set up across phones: vault shape (2 of 3 … 4 of 5) and "This phone is participant" as
+  segmented rows; changing the shape keeps what was typed (before, it re-rendered the page and
+  cleared relay and passphrase). Relay, room passphrase, a card on timing ("start all N phones
+  within 3 minutes"), and "Start key ceremony" disabled until the relay and an 8-character
+  passphrase are there. The legacy ceremony without a roster is folded under "Developer
+  options" in a red card. The ceremony call, roster binding and sealing are unchanged.
+- Co-sign a payment: relay, passphrase with an inline "Room id", and "Signs as" offering only
+  this phone's shares that may sign (before, a spinner listed every participant and the wrong
+  choice was refused afterwards). "Wait for a request" is disabled with the reason; a failed
+  wait shows in a red card. The device identity sits in a muted card with a link to the roster.
+- Password fields keep Geist: `input()` sets the typeface after the input type, which Android
+  otherwise resets to monospace.
+
 ## Screens as rendered
 
 Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi) from the real
@@ -214,9 +231,13 @@ Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi)
 |---|---|---|---|
 | ![Review](screenshots/review.png) | ![Refused](screenshots/review-refused.png) | ![Waiting](screenshots/progress-waiting.png) | ![Ready](screenshots/progress.png) |
 
-| Receive | Invoice | Welcome | Set up on this phone | Restore view-only |
-|---|---|---|---|---|
-| ![Receive](screenshots/receive.png) | ![Invoice](screenshots/invoice.png) | ![Welcome](screenshots/welcome.png) | ![Create](screenshots/create.png) | ![Restore](screenshots/restore.png) |
+| Receive | Invoice | Welcome | Set up on this phone |
+|---|---|---|---|
+| ![Receive](screenshots/receive.png) | ![Invoice](screenshots/invoice.png) | ![Welcome](screenshots/welcome.png) | ![Create](screenshots/create.png) |
+
+| Restore view-only | Set up across phones | Co-sign a payment |
+|---|---|---|
+| ![Restore](screenshots/restore.png) | ![Distributed](screenshots/distributed.png) | ![Co-sign](screenshots/cosign.png) |
 
 The Send shots ran the address and amount checks through the real Rust core
 (`libfrost_core_prototype.so` built for the host with `--features wallet`, loaded through JNA).
@@ -230,8 +251,9 @@ The Send shots ran the address and amount checks through the real Rust core
   never smaller than 12 sp. Home: balance in Geist Mono, whole address with strong ends,
   floating pill tab bar. Send form: sections with inline actions, live checks and a disabled
   button that says why. Receive and Invoice: QR tile, whole address or link, inline Copy, Share.
-  Welcome as option rows; Set up on this phone and Restore view-only as checked forms.
+  Welcome as option rows; Set up on this phone, Restore view-only, Set up across phones and
+  Co-sign a payment as checked forms.
   Signer's and sender's review: `ReviewScreen`. Sender's progress: `ProgressScreen`.
-- Not done: distributed setup and distributed signing, History, Settings and the roster keep
+- Not done: History, Settings, participants, roles and the roster keep
   their old layouts with the new styling; the light theme (`Theme.FrostWallet.Light`) is
   defined but not applied.

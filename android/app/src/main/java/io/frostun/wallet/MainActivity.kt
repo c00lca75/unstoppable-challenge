@@ -25,10 +25,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ArrayAdapter
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -3056,85 +3054,149 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences("zkf_wallet", MODE_PRIVATE).getString("relay", "10.0.2.2:9735")
             ?: "10.0.2.2:9735"
 
-    private fun participantSpinner(max: Int = 3): Spinner = Spinner(this).apply {
-        val labels = (1..max).map { "Participant %02d".format(it) }
-        adapter = ArrayAdapter(
-            this@MainActivity,
-            android.R.layout.simple_spinner_dropdown_item,
-            labels,
-        )
+    /**
+     * The participant number this phone most likely is: its first local share
+     * that may sign (never an auditor by default), else its first share, else 1.
+     */
+    private fun defaultParticipant(max: Int): Int {
         val account = store.account
         val ids = store.localShareIds()
-        // Prefer a local share that is allowed to sign (never default to an auditor).
         val local = ids.firstOrNull { id ->
             account == null || Roles.canSign(account.participants, account.participantRoles, id)
         } ?: ids.firstOrNull()
-        if (local != null) {
-            setSelection(((local.toIntOrNull() ?: 1) - 1).coerceIn(0, max - 1))
-        }
+        return ((local?.toIntOrNull() ?: 1)).coerceIn(1, max)
     }
 
-    private fun presetChip(label: String, selected: Boolean, onClick: () -> Unit): View =
-        TextView(this).apply {
-            text = label
-            textSize = 11f
-            gravity = Gravity.CENTER
-            typeface = sans(selected)
-            setTextColor(if (selected) ACCENT else MUTED)
-            setPadding(dp(4), dp(8), dp(4), dp(8))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                if (selected) {
-                    setColor(S2)
-                    setStroke(dp(1), ACCENT)
-                } else {
-                    setColor(Color.TRANSPARENT)
-                    setStroke(dp(1), BORDER)
+    /**
+     * Equal pills in a row, one selected (secondary fill, accent stroke).
+     * [onSelect] gets the index; the row repaints itself.
+     */
+    private fun segmented(
+        labels: List<String>,
+        selected: Int,
+        description: String,
+        mono: Boolean = false,
+        onSelect: (Int) -> Unit,
+    ): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        var current = selected
+        fun paint() {
+            for (i in 0 until row.childCount) {
+                val pill = row.getChildAt(i) as TextView
+                val on = i == current
+                pill.isSelected = on
+                pill.setTextColor(if (on) TEXT else MUTED)
+                pill.typeface = if (mono) FrostUi.mono(this) else sans(on)
+                pill.background = GradientDrawable().apply {
+                    cornerRadius = dp(22).toFloat()
+                    if (on) { setColor(S2); setStroke(dp(1), ACCENT) } else { setColor(Color.TRANSPARENT); setStroke(dp(1), BORDER) }
                 }
             }
-            setOnClickListener { onClick() }
         }
+        labels.forEachIndexed { i, label ->
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = 14f
+                gravity = Gravity.CENTER
+                contentDescription = "$description $label"
+                setOnClickListener {
+                    if (current != i) {
+                        current = i
+                        paint()
+                        onSelect(i)
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (i > 0) leftMargin = dp(8) })
+        }
+        paint()
+        return row
+    }
+
+    /** A form label above its field, with an optional inline action on the right. */
+    private fun LinearLayout.labelled(label: String, field: View, action: View? = null, caption: String? = null) {
+        addView(if (action != null) rowBetween(sectionLabel(label), action) else sectionLabel(label))
+        addView(spacer(8))
+        addView(field)
+        if (caption != null) {
+            addView(spacer(6))
+            addView(text(caption, 12f, MUTED))
+        }
+    }
 
     private fun showDistributed(initialN: Int = 3, initialT: Int = 2) {
         currentScreen = "distributed"
         val presets = listOf(3 to 2, 4 to 3, 5 to 3, 5 to 4)
-        val relay = input("Relay host:port").apply { setText(relayDefault()) }
-        val pass = input("Room passphrase (same on all devices)", password = true)
-        val who = participantSpinner(initialN)
-        render(page(title = "Distributed ${initialT}-of-${initialN}") {
-            addView(text("Each participant generates its own secret share on its own device. Round-2 shares are encrypted per recipient (X25519 + HKDF + XChaCha20-Poly1305); the relay only sees ciphertext.", 12f, MUTED))
-            addView(spacer(14))
-            addView(text("Vault shape", 13f, MUTED, bold = true))
-            addView(spacer(6))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                presets.forEachIndexed { i, (n, t) ->
-                    if (i > 0) {
-                        addView(View(this@MainActivity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(6), 1)
-                        })
-                    }
-                    val selected = n == initialN && t == initialT
-                    addView(
-                        presetChip("$t-of-$n", selected) { showDistributed(n, t) },
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                    )
-                }
+        var shape = presets.indexOfFirst { it.first == initialN && it.second == initialT }.coerceAtLeast(0)
+        val relay = input("host:port", mono = true).apply { setText(relayDefault()) }
+        val pass = input("Same on every phone", password = true)
+        var participant = defaultParticipant(presets[shape].first)
+        val shapeNote = text("", 12f, MUTED)
+        val participantBox = FrameLayout(this)
+        val reasonLine = text("", 13f, MUTED).apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val waitNote = text("", 13f, TEXT)
+        var startButton: View? = null
+        fun blockedReason(): String? = when {
+            relay.text.isNullOrBlank() -> "Enter the relay address"
+            pass.text.length < 8 -> "The room passphrase needs at least 8 characters"
+            else -> null
+        }
+        val update: () -> Unit = {
+            val (n, t) = presets[shape]
+            shapeNote.text = "Any $t of $n sign a payment; ${if (n - t == 1) "the other one" else "the other ${n - t}"} may stay offline."
+            waitNote.text = "Start all $n phones within 3 minutes. The ceremony waits for every participant, " +
+                "and each phone must pick a different number."
+            val reason = blockedReason()
+            reasonLine.text = reason ?: ""
+            reasonLine.visibility = if (reason == null) View.GONE else View.VISIBLE
+            startButton?.isEnabled = reason == null
+        }
+        fun participantRow() {
+            val n = presets[shape].first
+            participant = participant.coerceIn(1, n)
+            participantBox.removeAllViews()
+            participantBox.addView(segmented(
+                (1..n).map { "%02d".format(it) }, participant - 1, "Participant", mono = true,
+            ) { participant = it + 1 })
+        }
+        participantRow()
+        onEdit(relay, pass, onChange = update)
+        render(page(title = "Set up across phones") {
+            addView(text(
+                "Each phone makes its own secret share; no phone ever sees another's. The pieces " +
+                    "sent to each participant are encrypted to that phone (X25519, HKDF, " +
+                    "XChaCha20-Poly1305), so the relay sees only ciphertext.",
+                14f, MUTED,
+            ))
+            addView(spacer(22))
+            labelled("Vault shape", segmented(
+                presets.map { (n, t) -> "$t of $n" }, shape, "Vault shape",
+            ) {
+                shape = it
+                participantRow()
+                update()
             })
-            addView(spacer(12))
-            addView(relay)
+            addView(spacer(6))
+            addView(shapeNote)
+            addView(spacer(20))
+            labelled("This phone is participant", participantBox)
+            addView(spacer(20))
+            labelled("Relay", relay)
+            addView(spacer(16))
+            labelled("Room passphrase", pass, caption = "At least 8 characters, typed the same on every phone.")
+            addView(spacer(18))
+            addView(noticeCard(R.drawable.fw_card_muted) { addView(waitNote) })
+            addView(spacer(22))
+            addView(reasonLine)
             addView(spacer(8))
-            addView(pass)
-            addView(spacer(8))
-            addView(who)
-            addView(spacer(8))
-            addView(text("Start all $initialN devices within the timeout. Any $initialT can sign afterwards; the rest may stay offline.", 11f, MUTED))
-            addView(spacer(14))
-            addView(primary("Run roster-bound DKG") {
-                val p = who.selectedItemPosition + 1
+            startButton = primary("Start key ceremony") {
+                if (blockedReason() != null) { update(); return@primary }
+                val (initialN, initialT) = presets[shape]
+                val p = participant
                 val r = relay.text.toString().trim()
                 val ph = pass.text.toString()
-                if (ph.length < 8) { toast("Passphrase must be at least 8 characters"); return@primary }
                 if (!SecurityBridge.bootstrapAvailable()) {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Roster-bound DKG unavailable")
@@ -3151,7 +3213,7 @@ class MainActivity : AppCompatActivity() {
                 val run = {
                     status = null
                     syncError = null
-                    busy("Roster-bound DKG: waiting for all $initialN participants…") {
+                    busy("Key ceremony: waiting for all $initialN phones…") {
                         try {
                             val identity = DeviceIdentity.ensure(store.stateDir)
                             val share = SecurityBridge.dkgRunAuthenticatedBootstrap(
@@ -3210,7 +3272,7 @@ class MainActivity : AppCompatActivity() {
                             main.post {
                                 hideBusy()
                                 AlertDialog.Builder(this@MainActivity)
-                                    .setTitle("Roster-bound DKG failed")
+                                    .setTitle("Key ceremony failed")
                                     .setMessage(errText(t))
                                     .setPositiveButton("OK", null)
                                     .show()
@@ -3230,21 +3292,24 @@ class MainActivity : AppCompatActivity() {
                         }
                         .setNegativeButton("Cancel", null).show()
                 } else run()
-            })
+            }
+            addView(startButton)
             addView(spacer(10))
-            addView(secondary("Signing (review-first)") { showDistributedSigning() })
-            addView(spacer(20))
-            addView(card {
-                addView(text("Developer · legacy DKG (no roster)", 13f, DANGER, bold = true))
+            addView(secondary("Co-sign a payment") { showDistributedSigning() })
+            addView(spacer(24))
+            // Developer path, folded away: a vault without identities is refused by the signer.
+            val legacy = noticeCard(R.drawable.fw_card_danger) {
+                addView(text("Legacy key ceremony (no roster)", 14f, DANGER, bold = true))
                 addView(spacer(4))
                 addView(text(
-                    "Runs the old ceremony: no device identity, no roster. Review-first " +
-                        "signing refuses such a vault; use only for local diagnostics.",
-                    10f, DANGER,
+                    "The old ceremony: no device identity, no roster. Review-first signing " +
+                        "refuses such a vault. For local diagnostics only.",
+                    13f, TEXT,
                 ))
-                addView(spacer(8))
-                addView(dangerOutline("Run legacy DKG (no roster)") {
-                    val p = who.selectedItemPosition + 1
+                addView(spacer(12))
+                addView(dangerOutline("Run legacy ceremony") {
+                    val (initialN, initialT) = presets[shape]
+                    val p = participant
                     val r = relay.text.toString().trim()
                     val ph = pass.text.toString()
                     if (ph.length < 8) { toast("Passphrase must be at least 8 characters"); return@dangerOutline }
@@ -3261,8 +3326,14 @@ class MainActivity : AppCompatActivity() {
                         .setNegativeButton("Cancel", null)
                         .show()
                 })
-            })
+            }.apply { visibility = View.GONE }
+            addView(inlineAction("Developer options", "Show developer options") {
+                legacy.visibility = if (legacy.visibility == View.GONE) View.VISIBLE else View.GONE
+            }.apply { setPadding(0, dp(10), dp(12), dp(10)); setTextColor(MUTED) })
+            addView(spacer(6))
+            addView(legacy)
         })
+        update()
     }
 
     /**
@@ -3336,98 +3407,147 @@ class MainActivity : AppCompatActivity() {
     private fun showDistributedSigning() {
         currentScreen = "distributed_signing"
         val acc = store.account
-        val participantCount = acc?.participants?.size ?: 3
         val participants = acc?.participants ?: emptyList()
         val roles = acc?.participantRoles ?: emptyMap()
         val local = store.localShareIds()
         val localSigners = Roles.signerIds(participants, roles, local)
         val localAuditors = Roles.auditorIds(participants, roles, local)
-        val relay = input("Relay host:port").apply { setText(relayDefault()) }
-        val pass = input("Room passphrase", password = true)
-        val who = participantSpinner(participantCount)
-        val out = text("—", 11f, TEXT, mono = true)
+        val relay = input("host:port", mono = true).apply { setText(relayDefault()) }
+        val pass = input("Same as on the other phones", password = true)
+        var signAs = localSigners.firstOrNull()
+        val reasonLine = text("", 13f, MUTED).apply {
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        // Filled by beginSignerPeek when waiting ends without a request.
+        val out = text("", 13f, TEXT, mono = true)
+        val outCard = noticeCard(R.drawable.fw_card_danger) {
+            addView(text("Last attempt", 12f, MUTED))
+            addView(spacer(4))
+            addView(out)
+        }.apply { visibility = View.GONE }
+        out.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: Editable?) {
+                val t = e?.toString().orEmpty()
+                outCard.visibility = if (t.isBlank()) View.GONE else View.VISIBLE
+                outCard.setBackgroundResource(
+                    if (t.startsWith("FAILED")) R.drawable.fw_card_danger else R.drawable.fw_card_muted,
+                )
+                out.setTextColor(if (t.startsWith("FAILED")) DANGER else TEXT)
+            }
+        })
+        var waitButton: View? = null
+        fun blockedReason(): String? = when {
+            signAs == null -> "This phone has no share that may sign"
+            relay.text.isNullOrBlank() -> "Enter the relay address"
+            pass.text.length < 8 -> "Enter the room passphrase (8 or more characters)"
+            else -> null
+        }
+        val update: () -> Unit = {
+            val reason = blockedReason()
+            reasonLine.text = reason ?: ""
+            reasonLine.visibility = if (reason == null) View.GONE else View.VISIBLE
+            waitButton?.isEnabled = reason == null
+        }
+        onEdit(relay, pass, onChange = update)
 
-        render(page(title = "Distributed signing") {
+        render(page(title = "Co-sign a payment") {
             addView(text(
-                "Review-first signer: this device receives the PCZT, inspects it locally " +
-                    "(recipient, amount, fee, outputs) and asks you to approve or reject. " +
-                    "No share is used before that decision.",
-                12f, MUTED,
+                "Wait for the request from the phone that built the payment. This phone decodes " +
+                    "the transaction and shows you recipient, amount, fee and outputs; no share " +
+                    "is used before you approve.",
+                14f, MUTED,
             ))
-            addView(spacer(12))
-            addView(relay)
-            addView(spacer(8))
-            addView(pass)
-            addView(spacer(8))
-            addView(who)
-            addView(spacer(8))
-            addView(secondary("Show room id") {
-                val ph = pass.text.toString()
-                if (ph.isEmpty()) { toast("Enter the room passphrase first"); return@secondary }
-                val room = distributedRoomId(ph)
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Room id")
-                    .setMessage("Compare this id on both devices. It is derived from the passphrase and is the only thing the relay sees.\n\n$room")
-                    .setPositiveButton("Copy") { _, _ -> copy(room) }
-                    .setNegativeButton("Close", null)
-                    .show()
-            })
-            addView(spacer(14))
-            addView(card {
-                addView(text("Signer · review first", 13f, MUTED, bold = true))
-                addView(spacer(6))
-                if (localSigners.isEmpty()) {
+            addView(spacer(22))
+            labelled("Relay", relay)
+            addView(spacer(16))
+            labelled(
+                "Room passphrase", pass,
+                action = inlineAction("Room id", "Show the room id to compare") {
+                    val ph = pass.text.toString()
+                    if (ph.isEmpty()) { toast("Enter the room passphrase first"); return@inlineAction }
+                    val room = distributedRoomId(ph)
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Room id")
+                        .setMessage("Compare this id on both phones. It is derived from the passphrase and is the only thing the relay sees.\n\n$room")
+                        .setPositiveButton("Copy") { _, _ -> copy(room) }
+                        .setNegativeButton("Close", null)
+                        .show()
+                },
+            )
+            addView(spacer(20))
+            when {
+                localSigners.size > 1 -> labelled("Sign as", segmented(
+                    localSigners.map { "$it \u00b7 ${roleFor(it)}" }, 0, "Sign as participant",
+                ) { signAs = localSigners[it] })
+                localSigners.size == 1 -> {
+                    addView(sectionLabel("Signs as"))
+                    addView(spacer(6))
+                    addView(text("Participant ${localSigners[0]} \u00b7 ${roleFor(localSigners[0])}", 15f, TEXT))
+                }
+                else -> addView(noticeCard(R.drawable.fw_card_warning) {
                     addView(text(
                         if (localAuditors.isNotEmpty()) {
-                            "This device holds only auditor share(s) ${localAuditors.joinToString(", ")}: " +
-                                "view-only in this app, no signing path."
+                            "This phone holds only auditor share ${localAuditors.joinToString(", ")}: it can " +
+                                "view the vault but has no signing path."
                         } else {
-                            "No signing share is present on this device."
+                            "This phone holds no signing share for this vault."
                         },
-                        11f, WARN,
+                        13f, TEXT,
                     ))
-                } else {
-                    addView(text(
-                        "Wait for a request, inspect it, then approve or reject. " +
-                            "Rejection is explicit and reported to the initiator.",
-                        11f, MUTED,
-                    ))
-                    addView(spacer(10))
-                    addView(primary("Wait for request and review") {
-                        beginSignerPeek(
-                            who.selectedItemPosition + 1,
-                            relay.text.toString().trim(),
-                            pass.text.toString(),
-                            out,
-                        )
-                    })
-                }
+                })
+            }
+            addView(spacer(22))
+            addView(reasonLine)
+            addView(spacer(8))
+            waitButton = primary("Wait for a request") {
+                if (blockedReason() != null) { update(); return@primary }
+                beginSignerPeek(
+                    signAs!!.toInt(),
+                    relay.text.toString().trim(),
+                    pass.text.toString(),
+                    out,
+                )
+            }
+            addView(waitButton)
+            addView(spacer(8))
+            addView(text("Start waiting here first, then send the request from the other phone.", 12f, MUTED).apply {
+                gravity = Gravity.CENTER
             })
-            addView(spacer(10))
-            addView(card {
-                addView(text("Device identity", 13f, MUTED, bold = true))
+            addView(spacer(14))
+            addView(outCard)
+            addView(spacer(14))
+            addView(noticeCard(R.drawable.fw_card_muted) {
+                addView(rowBetween(
+                    text("This phone's identity", 12f, MUTED),
+                    inlineAction("Roster", "Device identities and roster") { showRoster() }.apply {
+                        setPadding(dp(12), 0, 0, 0)
+                    },
+                ))
                 addView(spacer(4))
-                addView(text(DeviceIdentity.labelOrUnavailable(store.stateDir), 11f, TEXT, mono = true))
+                addView(text(
+                    DeviceIdentity.labelOrUnavailable(store.stateDir).removePrefix("Device identity "),
+                    13f, TEXT, mono = true,
+                ))
                 addView(spacer(6))
                 addView(text(
-                    "Roster-bound requests name this fingerprint. Compare it out of band " +
-                        "with the other participants before approving anything.",
-                    10f, MUTED,
+                    "Requests name this fingerprint. Compare it with the other participants, " +
+                        "out of band, before you approve anything.",
+                    12f, MUTED,
                 ))
-                addView(spacer(10))
-                addView(text(
-                    "Initiator: build the payment in Send → Review. Starting a session " +
-                        "requires a confirmed roster; without one the request is refused.",
-                    10f, MUTED,
-                ))
-                addView(spacer(8))
-                addView(secondary("Device identities & roster") { showRoster() })
             })
-            addView(spacer(16))
-            addView(card { addView(text("Result", 13f, MUTED, bold = true)); addView(spacer(6)); addView(out) })
-            addView(spacer(10))
-            addView(text(Roles.DISCLAIMER, 10f, MUTED))
+            addView(spacer(14))
+            addView(text(
+                "Building a payment instead? Use Send. Starting a session needs a confirmed " +
+                    "roster; without one the request is refused.",
+                12f, MUTED,
+            ))
+            addView(spacer(8))
+            addView(text(Roles.DISCLAIMER, 12f, MUTED))
         })
+        update()
     }
 
     // ---------- review-first distributed signer ----------
@@ -4600,8 +4720,9 @@ class MainActivity : AppCompatActivity() {
             setBackgroundResource(R.drawable.fw_field)
             setPadding(dp(14), dp(14), dp(14), dp(14))
             textSize = 15f
-            typeface = if (mono) FrostUi.mono(this@MainActivity) else sans(false)
             if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            // After inputType: a password type resets the typeface to monospace.
+            typeface = if (mono) FrostUi.mono(this@MainActivity) else sans(false)
         }
 
     /**
