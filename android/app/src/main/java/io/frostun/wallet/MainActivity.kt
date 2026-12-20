@@ -2163,74 +2163,77 @@ class MainActivity : AppCompatActivity() {
         }
         if (invoicesChanged) saveInvoices(invoices)
         render(navPage("history", L.t("history"), onRefresh = { syncQuiet(force = true) }) {
+            if (rows.isEmpty() && pending.isEmpty() && invoices.isEmpty()) {
+                addView(spacer(40))
+                addView(iconCircle(R.drawable.transaction_filled_24, MUTED, 56).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply { gravity = Gravity.CENTER_HORIZONTAL }
+                })
+                addView(spacer(16))
+                addView(text("No transactions yet", 18f, TEXT, bold = true).apply { gravity = Gravity.CENTER })
+                addView(spacer(6))
+                addView(text(
+                    "Payments to and from the vault appear here after they are mined.",
+                    14f, MUTED,
+                ).apply { gravity = Gravity.CENTER })
+                addView(spacer(24))
+                addView(primary(L.t("receive")) { showReceive() })
+                return@navPage
+            }
+            if (pending.isNotEmpty()) {
+                addView(sectionLabel(L.t("pending")))
+                addView(spacer(8))
+                addView(listGroup(pending.map { o ->
+                    historyRow(HistItem(
+                        txid = o.optString("txid"),
+                        amount = -o.optLong("amount", 0),
+                        height = -1,
+                        fee = null,
+                        pending = true,
+                        to = o.optString("to").ifEmpty { null },
+                        memo = o.optString("memo").ifEmpty { null },
+                    ))
+                }))
+                addView(spacer(22))
+            }
+            if (rows.isNotEmpty()) {
+                addView(sectionLabel("Transactions"))
+                addView(spacer(8))
+                addView(listGroup(rows.map { r ->
+                    historyRow(HistItem(
+                        txid = r.txidHex,
+                        amount = r.deltaZat,
+                        height = r.height,
+                        fee = r.feeZat?.toLong(),
+                        pending = false,
+                        to = null,
+                        memo = memoByTx[r.txidHex],
+                    ))
+                }))
+                addView(spacer(22))
+            }
             if (invoices.isNotEmpty()) {
                 addView(sectionLabel(L.t("invoices")))
                 addView(spacer(8))
-                invoices.take(5).forEach { inv ->
+                addView(listGroup(invoices.take(5).map { inv ->
                     val paid = inv.optString("paid").isNotEmpty()
                     val amount = inv.optLong("amount", 0)
                     val memo = inv.optString("memo")
                     val uri = inv.optString("uri")
-                    addView(card {
-                        addView(rowBetween(
-                            text(memo.ifEmpty { L.t("invoice") }, 14f, TEXT, bold = true),
-                            text(
-                                if (paid) L.t("confirmed") else L.t("open"),
-                                10f, if (paid) GREEN else WARN, bold = true,
-                            ),
-                        ))
-                        addView(spacer(4))
-                        addView(text(zec(amount), 13f, MUTED))
-                    }.apply {
-                        isClickable = true
-                        setOnClickListener { showInvoiceQr(uri, amount, memo, paid) }
-                    })
-                    addView(spacer(8))
-                }
-                addView(spacer(8))
-                addView(rule())
-                addView(spacer(8))
+                    listRow(
+                        title = memo.ifEmpty { L.t("invoice") },
+                        subtitle = if (paid) "Paid" else "Open \u00b7 waiting for payment",
+                        subtitleColor = if (paid) GREEN else WARN,
+                        value = FrostFormat.zec(amount),
+                        icon = R.drawable.qr_code_24,
+                        onClick = { showInvoiceQr(uri, amount, memo, paid) },
+                    )
+                }))
+                addView(spacer(22))
             }
-            if (rows.isEmpty() && pending.isEmpty() && invoices.isEmpty()) {
-                addView(card {
-                    addView(text("No transactions yet", 15f, TEXT, bold = true))
-                    addView(spacer(6))
-                    addView(text("Your history appears here after the first confirmed transaction.", 12f, MUTED))
-                    addView(spacer(12))
-                    addView(primary("Receive") { showReceive() })
-                })
-            } else {
-                pending.forEach { o ->
-                    addView(historyRow(
-                        HistItem(
-                            txid = o.optString("txid"),
-                            amount = -o.optLong("amount", 0),
-                            height = -1,
-                            fee = null,
-                            pending = true,
-                            to = o.optString("to").ifEmpty { null },
-                            memo = o.optString("memo").ifEmpty { null },
-                        ),
-                    ))
-                    addView(spacer(8))
-                }
-                rows.forEach { r ->
-                    addView(historyRow(
-                        HistItem(
-                            txid = r.txidHex,
-                            amount = r.deltaZat,
-                            height = r.height,
-                            fee = r.feeZat?.toLong(),
-                            pending = false,
-                            to = null,
-                            memo = memoByTx[r.txidHex],
-                        ),
-                    ))
-                    addView(spacer(8))
-                }
-            }
-            addView(spacer(8))
-            addView(text("Swipe down to refresh · ${rows.size} confirmed, ${pending.size} pending", 10f, MUTED))
+            addView(text(
+                "Pull down to refresh \u00b7 ${rows.size} confirmed, ${pending.size} pending",
+                12f, MUTED,
+            ))
         })
     }
 
@@ -2241,72 +2244,156 @@ class MainActivity : AppCompatActivity() {
             incoming -> L.t("received")
             else -> L.t("sent")
         }
-        val color = when {
-            item.pending -> WARN
-            incoming -> GREEN
-            else -> TEXT
+        val subtitle = item.memo?.takeIf { it.isNotEmpty() }
+            ?: if (item.pending) "Waiting for a block" else "Block ${item.height}"
+        return listRow(
+            title = title,
+            subtitle = subtitle,
+            value = FrostFormat.signedZec(item.amount),
+            valueColor = if (incoming) GREEN else TEXT,
+            valueSub = if (item.pending) L.t("pending") else shortTxid(item.txid),
+            valueSubColor = if (item.pending) WARN else MUTED,
+            icon = if (incoming) R.drawable.arrow_in_24 else R.drawable.arrow_out_24,
+            iconTint = if (incoming) GREEN else TEXT,
+            onClick = { showTxDetail(item) },
+        )
+    }
+
+    /** An icon centred in a filled circle (S2), as in the list rows and empty states. */
+    private fun iconCircle(icon: Int, tint: Int, sizeDp: Int = 40): View =
+        FrameLayout(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(S2) }
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(icon)
+                imageTintList = android.content.res.ColorStateList.valueOf(tint)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(dp(sizeDp / 2), dp(sizeDp / 2), Gravity.CENTER))
         }
-        val subtitle = if (item.pending) {
-            "${L.t("pending")} · ${shortTxid(item.txid)}"
-        } else {
-            "${L.t("block_height")} ${item.height} · ${shortTxid(item.txid)}"
+
+    /**
+     * One row of a grouped list: optional round icon, title and subtitle on the
+     * left, a mono value (and a line under it) on the right, a chevron when it
+     * opens something.
+     */
+    private fun listRow(
+        title: String,
+        subtitle: String? = null,
+        subtitleColor: Int = MUTED,
+        value: CharSequence? = null,
+        valueColor: Int = TEXT,
+        valueSub: String? = null,
+        valueSubColor: Int = MUTED,
+        icon: Int? = null,
+        iconTint: Int = TEXT,
+        titleColor: Int = TEXT,
+        monoValue: Boolean = true,
+        chevron: Boolean = false,
+        onClick: (() -> Unit)? = null,
+    ): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(56)
+        setPadding(dp(16), dp(12), dp(14), dp(12))
+        if (icon != null) {
+            addView(iconCircle(icon, iconTint), LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) })
         }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        row.addView(ImageView(this).apply {
-            setImageResource(if (incoming) R.drawable.arrow_in_24 else R.drawable.arrow_out_24)
-            setColorFilter(color)
-            contentDescription = title
-        }, LinearLayout.LayoutParams(dp(22), dp(22)))
-        val col = LinearLayout(this).apply {
+        addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, dp(8), 0)
+            addView(text(title, 15f, titleColor, bold = true))
+            if (!subtitle.isNullOrEmpty()) {
+                addView(spacer(2))
+                addView(text(subtitle, 13f, subtitleColor).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+            }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (value != null) {
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+                // Explicit WRAP_CONTENT: match_parent children next to the 1 px spacer
+                // would collapse this wrap_content column to 1 px.
+                val wrap = { LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
+                addView(text(value, 15f, valueColor, bold = !monoValue, mono = monoValue), wrap())
+                if (!valueSub.isNullOrEmpty()) {
+                    addView(text(valueSub, 12f, valueSubColor, mono = monoValue), wrap().apply { topMargin = dp(2) })
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(10) })
         }
-        col.addView(text(title, 14f, TEXT, bold = true))
-        item.memo?.takeIf { it.isNotEmpty() }?.let { memo ->
-            col.addView(text(memo, 12f, TEXT))
+        if (chevron || (onClick != null && value == null)) {
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.fw_back_24)
+                rotation = 180f
+                imageTintList = android.content.res.ColorStateList.valueOf(MUTED)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { leftMargin = dp(8) })
         }
-        col.addView(text(subtitle, 11f, MUTED))
-        row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(text((if (incoming) "+" else "") + zec(item.amount), 15f, color, bold = true))
-        return card { addView(row) }.apply {
-            isClickable = true
-            setOnClickListener { showTxDetail(item) }
+        contentDescription = listOfNotNull(title, subtitle, value?.toString(), valueSub).joinToString(", ")
+        if (onClick != null) {
+            val ripple = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+            foreground = androidx.core.content.ContextCompat.getDrawable(this@MainActivity, ripple.resourceId)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /** Rows in one card, hairlines between them (inset past the icon). */
+    private fun listGroup(rows: List<View>): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundResource(R.drawable.fw_card)
+        clipToOutline = true
+        rows.forEachIndexed { i, row ->
+            if (i > 0) {
+                addView(View(this@MainActivity).apply { setBackgroundColor(HAIR) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { leftMargin = dp(16) })
+            }
+            addView(row)
         }
     }
 
     private fun showTxDetail(item: HistItem) {
         currentScreen = "tx_detail"
         val incoming = item.amount >= 0
-        render(page(title = if (item.pending) "Pending transaction" else "Transaction", backTo = { showHistory() }) {
-            addView(card {
-                addView(text((if (incoming) "+" else "") + zec(item.amount), 30f, if (incoming) GREEN else TEXT, bold = true))
-                addView(spacer(6))
-                addView(text(
-                    if (item.pending) "Waiting for confirmation" else "Confirmed",
-                    12f,
-                    if (item.pending) WARN else GREEN,
-                ))
+        render(page(title = if (item.pending) "Pending payment" else if (incoming) "Received" else "Sent", backTo = { showHistory() }) {
+            addView(text(FrostFormat.signedZec(item.amount) + " ZEC", 36f, if (incoming) GREEN else TEXT, mono = true).apply {
+                letterSpacing = -0.03f
             })
-            addView(spacer(12))
-            addView(card {
-                kv("Direction", if (incoming) "Received" else "Sent")
-                kv("Status", if (item.pending) "Pending" else "Confirmed")
-                if (!item.pending) kv("Block", item.height.toString())
-                item.fee?.let { kv("Fee", zec(it)) }
-                item.to?.let { kv("Recipient", shortTxid(it)) }
-                addView(spacer(10))
-                addView(text("Transaction ID", 13f, MUTED, bold = true))
-                addView(spacer(4))
-                addView(text(item.txid, 11f, TEXT, mono = true))
-                addView(spacer(12))
-                addView(secondary("Copy txid", R.drawable.copy_24) { copy(item.txid) })
+            fiatText(kotlin.math.abs(item.amount))?.let { addView(text(it, 13f, MUTED, mono = true)) }
+            addView(spacer(10))
+            addView(TextView(this@MainActivity).apply {
+                text = if (item.pending) "Waiting for a block" else "Confirmed \u00b7 block ${item.height}"
+                textSize = 12f
+                typeface = ResourcesCompat.getFont(this@MainActivity, R.font.geist_medium)
+                setTextColor(if (item.pending) WARN else GREEN)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setBackgroundResource(R.drawable.fw_chip)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
             })
+            item.memo?.takeIf { it.isNotEmpty() }?.let {
+                addView(spacer(14))
+                addView(text(it, 15f, TEXT))
+            }
+            addView(spacer(22))
+            addView(noticeCard(R.drawable.fw_card) {
+                addView(FrostUi.detailRow(this@MainActivity, "Direction", if (incoming) "received" else "sent"))
+                addView(FrostUi.detailRow(this@MainActivity, "Status", if (item.pending) "pending" else "confirmed"))
+                if (!item.pending) addView(FrostUi.detailRow(this@MainActivity, "Block", item.height.toString()))
+                item.fee?.let { addView(FrostUi.detailRow(this@MainActivity, "Fee", FrostFormat.zec(it) + " ZEC")) }
+            })
+            item.to?.let { to ->
+                addView(spacer(20))
+                labelled("To", FrostUi.addressText(this@MainActivity, to),
+                    action = inlineAction(L.t("copy"), "Copy recipient address") { copy(to) })
+            }
+            addView(spacer(20))
+            labelled("Transaction ID", text(FrostFormat.breakable(item.txid, 8), 13f, MUTED, mono = true),
+                action = inlineAction(L.t("copy"), "Copy transaction id") { copy(item.txid) })
             if (item.pending) {
-                addView(spacer(12))
-                addView(text("Broadcast accepted by lightwalletd. It will move to confirmed after mining; pull to refresh.", 11f, MUTED))
+                addView(spacer(18))
+                addView(text(
+                    "lightwalletd accepted the broadcast. It moves to confirmed once mined; pull to refresh History.",
+                    12f, MUTED,
+                ))
             }
         })
     }
