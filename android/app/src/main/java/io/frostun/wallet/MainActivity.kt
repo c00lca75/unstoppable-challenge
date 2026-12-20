@@ -2285,6 +2285,8 @@ class MainActivity : AppCompatActivity() {
         valueSubColor: Int = MUTED,
         icon: Int? = null,
         iconTint: Int = TEXT,
+        badge: String? = null,
+        badgeStrong: Boolean = false,
         titleColor: Int = TEXT,
         monoValue: Boolean = true,
         chevron: Boolean = false,
@@ -2296,6 +2298,20 @@ class MainActivity : AppCompatActivity() {
         setPadding(dp(16), dp(12), dp(14), dp(12))
         if (icon != null) {
             addView(iconCircle(icon, iconTint), LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) })
+        } else if (badge != null) {
+            // Participant number in a circle; filled (inverted) for this phone's shares.
+            addView(TextView(this@MainActivity).apply {
+                text = badge
+                textSize = 13f
+                gravity = Gravity.CENTER
+                typeface = FrostUi.mono(this@MainActivity)
+                setTextColor(if (badgeStrong) INK else TEXT)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (badgeStrong) ACCENT else S2)
+                }
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) })
         }
         addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
@@ -2334,6 +2350,8 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { onClick() }
         }
     }
+
+    private fun listGroup(vararg rows: View): View = listGroup(rows.toList())
 
     /** Rows in one card, hairlines between them (inset past the icon). */
     private fun listGroup(rows: List<View>): View = LinearLayout(this).apply {
@@ -2404,45 +2422,74 @@ class MainActivity : AppCompatActivity() {
         val local = store.localShareIds()
         render(page(title = L.t("participants")) {
             deviceShareWarning()?.let { warning ->
-                addView(card { addView(text(warning, 11f, WARN)) })
-                addView(spacer(10))
+                addView(noticeCard(R.drawable.fw_card_warning) { addView(text(warning, 13f, TEXT)) })
+                addView(spacer(18))
             }
-            addView(card {
-                addView(text("${L.t("threshold")} ${acc.threshold} ${L.t("of")} ${acc.participants.size}", 16f, TEXT, bold = true))
-                addView(spacer(8))
-                acc.participants.forEach { id ->
-                    val isLocal = local.contains(id)
-                    addView(rowBetween(
-                        text("Participant $id · ${roleFor(id)}", 14f, TEXT),
-                        text(if (isLocal) "on this device" else "remote", 11f, if (isLocal) ACCENT else MUTED),
-                    ))
-                    addView(spacer(4))
-                }
-                addView(spacer(6))
-                addView(text("Group key: ${acc.fvkHex.take(24)}…", 10f, MUTED, mono = true))
-                addView(spacer(8))
+            addView(text("${acc.threshold} of ${acc.participants.size}", 36f, TEXT, mono = true).apply { letterSpacing = -0.03f })
+            addView(text("signatures approve a payment", 14f, MUTED))
+            addView(spacer(22))
+            addView(sectionLabel("Participants"))
+            addView(spacer(8))
+            addView(listGroup(acc.participants.map { id ->
+                val isLocal = local.contains(id)
+                listRow(
+                    title = roleFor(id),
+                    subtitle = "Participant $id \u00b7 " + if (isLocal) "on this phone" else "another phone",
+                    badge = id,
+                    badgeStrong = isLocal,
+                    chevron = true,
+                    onClick = { showRoles() },
+                )
+            }))
+            addView(spacer(22))
+            addView(sectionLabel("Shares"))
+            addView(spacer(8))
+            addView(listGroup(
+                listOf(
+                    listRow(
+                        title = "Device identities and roster",
+                        subtitle = "Bind each share to a phone",
+                        icon = R.drawable.shield_24,
+                        onClick = { showRoster() },
+                    ),
+                    listRow(
+                        title = "Import a participant share",
+                        subtitle = "From a backup file and its passphrase",
+                        icon = R.drawable.arrow_in_24,
+                        onClick = { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    ),
+                ) + local.map { id ->
+                    listRow(
+                        title = "Export backup for participant $id",
+                        subtitle = "Encrypted file; asks for the device lock",
+                        icon = R.drawable.arrow_out_24,
+                        onClick = { exportShare(id) },
+                    )
+                },
+            ))
+            addView(spacer(12))
+            addView(text(
+                "A backup's share field is encrypted with Argon2id and XChaCha20-Poly1305. Treat the " +
+                    "file and its passphrase as cash.",
+                12f, MUTED,
+            ))
+            addView(spacer(22))
+            addView(sectionLabel("Keys"))
+            addView(spacer(8))
+            addView(noticeCard(R.drawable.fw_card) {
+                addView(text("Group key", 12f, MUTED))
+                addView(spacer(2))
+                addView(text(FrostFormat.breakable(acc.fvkHex.take(64), 8), 13f, TEXT, mono = true))
+                addView(spacer(12))
+                addView(text("This phone", 12f, MUTED))
+                addView(spacer(2))
                 addView(text(
-                    DeviceIdentity.labelOrUnavailable(store.stateDir),
-                    10f, MUTED, mono = true,
+                    DeviceIdentity.labelOrUnavailable(store.stateDir).removePrefix("Device identity "),
+                    13f, TEXT, mono = true,
                 ))
             })
-            addView(spacer(12))
-            addView(secondary("Secure this vault with device identities") { showRoster() })
-            addView(spacer(10))
-            addView(secondary("Roles & audit log") { showRoles() })
-            addView(spacer(10))
-            addView(secondary("Add / import participant share") {
-                openBackup.launch(arrayOf("application/json", "text/plain", "*/*"))
-            })
-            addView(spacer(10))
-            local.forEach { id ->
-                addView(secondary("Export backup for participant $id") { exportShare(id) })
-                addView(spacer(8))
-            }
-            addView(spacer(10))
-            addView(text("Exported backups are JSON files whose share field is encrypted with Argon2id + XChaCha20-Poly1305. Treat them as cash. Each export requires the device lock.", 11f, MUTED))
-            addView(spacer(10))
-            addView(text(Roles.DISCLAIMER, 10f, MUTED))
+            addView(spacer(14))
+            addView(text(Roles.DISCLAIMER, 12f, MUTED))
         })
     }
 
@@ -2457,69 +2504,68 @@ class MainActivity : AppCompatActivity() {
         val events = store.auditRecords()
         val valid = store.auditValid()
 
-        render(page(title = "Roles & policy", backTo = { showParticipants() }) {
-            addView(card {
-                addView(text("Application policy, not cryptography", 13f, WARN, bold = true))
-                addView(spacer(6))
-                addView(text(Roles.DISCLAIMER, 11f, MUTED))
+        render(page(title = "Roles and audit", backTo = { showParticipants() }) {
+            addView(noticeCard(R.drawable.fw_card_warning) {
+                addView(text("Application policy, not cryptography", 14f, TEXT, bold = true))
+                addView(spacer(4))
+                addView(text(Roles.DISCLAIMER, 13f, TEXT))
             })
-            addView(spacer(10))
             Roles.policyWarning(participants, stored, acc.threshold)?.let { warning ->
-                addView(card { addView(text(warning, 12f, WARN)) })
                 addView(spacer(10))
+                addView(noticeCard(R.drawable.fw_card_warning) { addView(text(warning, 13f, TEXT)) })
             }
+            addView(spacer(22))
             addView(sectionLabel("Participants"))
-            addView(spacer(6))
-            participants.forEach { id ->
+            addView(spacer(8))
+            addView(listGroup(participants.map { id ->
                 val role = Roles.roleOf(participants, stored, id)
-                addView(card {
-                    addView(rowBetween(
-                        text("Participant $id", 14f, TEXT, bold = true),
-                        text(roleLabel(role), 10f, if (role.canSign) ACCENT else WARN, bold = true),
-                    ))
-                    addView(spacer(4))
-                    addView(text(
-                        when {
-                            !role.canSign -> "View-only in this app: no signing path, no signer screen."
-                            local.contains(id) -> "Signing share on this device."
-                            else -> "Remote participant."
-                        },
-                        11f, MUTED,
-                    ))
-                    addView(spacer(8))
-                    addView(secondary("Change role for participant $id") { pickRole(id) })
+                listRow(
+                    title = roleLabel(role),
+                    titleColor = if (role.canSign) TEXT else WARN,
+                    subtitle = "Participant $id \u00b7 " + when {
+                        !role.canSign -> "view-only in this app, no signing path"
+                        local.contains(id) -> "signing share on this phone"
+                        else -> "another phone"
+                    },
+                    badge = id,
+                    badgeStrong = local.contains(id),
+                    chevron = true,
+                    onClick = { pickRole(id) },
+                )
+            }))
+            addView(spacer(8))
+            addView(text("Tap a participant to change its role. Changes ask for the device lock.", 12f, MUTED))
+            addView(spacer(22))
+            addView(rowBetween(
+                sectionLabel("Local audit log"),
+                text(
+                    if (valid) "\u2713 chain verified" else "\u2717 chain invalid",
+                    12f, if (valid) GREEN else DANGER,
+                ),
+            ))
+            addView(spacer(8))
+            if (!valid) {
+                addView(noticeCard(R.drawable.fw_card_danger) {
+                    addView(text("The local log may have been altered: its hash chain does not verify.", 13f, TEXT))
                 })
                 addView(spacer(8))
             }
-            addView(spacer(8))
-            addView(sectionLabel("Local audit log"))
-            addView(spacer(6))
-            addView(card {
-                addView(text(
-                    if (valid) "Hash chain verified · ${events.size} event(s)"
-                    else "AUDIT CHAIN INVALID · the local log may have been altered",
-                    11f, if (valid) GREEN else DANGER, bold = true,
-                ))
-                addView(spacer(6))
-                if (events.isEmpty()) {
-                    addView(text("No role or composition changes recorded yet.", 11f, MUTED))
-                } else {
-                    events.takeLast(8).reversed().forEach { event ->
-                        addView(text(
-                            "${fmt.format(Date(event.timestampMillis))} · ${event.actor}\n" +
-                                "${event.action}: ${event.before} → ${event.after}",
-                            10f, TEXT, mono = true,
-                        ))
-                        addView(spacer(6))
-                    }
-                }
-                addView(spacer(4))
-                addView(text(
-                    "Stored only on this device, chained with SHA-256. It is not anchored " +
-                        "on-chain and is deleted with the vault.",
-                    10f, MUTED,
-                ))
-            })
+            if (events.isEmpty()) {
+                addView(text("No role or composition changes recorded yet.", 14f, MUTED))
+            } else {
+                addView(listGroup(events.takeLast(8).reversed().map { event ->
+                    listRow(
+                        title = event.action.replace('_', ' '),
+                        subtitle = "${event.before} \u2192 ${event.after}\n${fmt.format(Date(event.timestampMillis))} \u00b7 ${event.actor}",
+                    )
+                }))
+            }
+            addView(spacer(10))
+            addView(text(
+                "${events.size} event(s), stored only on this phone and chained with SHA-256. Not " +
+                    "anchored on-chain; deleted with the vault.",
+                12f, MUTED,
+            ))
         })
     }
 
@@ -2925,174 +2971,218 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSigning() {
         currentScreen = "signing"
-        val log = prefs().getString("signing_log", "[]") ?: "[]"
         val acc = store.account
         val participants = acc?.participants ?: emptyList()
         val roles = acc?.participantRoles ?: emptyMap()
         val local = store.localShareIds()
         val localSigners = Roles.signerIds(participants, roles, local)
         val localAuditors = Roles.auditorIds(participants, roles, local)
+        val threshold = acc?.threshold ?: 2
+        val sessions = try {
+            val arr = org.json.JSONArray(prefs().getString("signing_log", "[]"))
+            (0 until arr.length()).map { arr.getJSONObject(it) }.reversed()
+        } catch (_: Throwable) {
+            emptyList()
+        }
         render(page(title = L.t("signing")) {
-            addView(card {
-                addView(text("Vault signers", 15f, TEXT, bold = true))
-                addView(spacer(6))
-                addView(text(
-                    "${localSigners.size} signing share(s) on device · threshold ${acc?.threshold ?: 2} " +
-                        "of ${participants.size}",
-                    13f,
-                    if (localSigners.size >= (acc?.threshold ?: 2)) GREEN else WARN,
-                ))
-                addView(spacer(6))
-                addView(text(
-                    "Every signature is reviewed on the signing device before a share is used. " +
-                        "The remaining participants may be offline.",
-                    12f, MUTED,
-                ))
-                if (localAuditors.isNotEmpty()) {
-                    addView(spacer(6))
+            addView(text("${localSigners.size} of $threshold", 36f, if (localSigners.size >= threshold) WARN else TEXT, mono = true).apply {
+                letterSpacing = -0.03f
+            })
+            addView(text("signing shares on this phone", 14f, MUTED))
+            addView(spacer(12))
+            addView(text(
+                "Every signature is reviewed on the phone that signs, before its share is used. " +
+                    "The other participants may be offline.",
+                14f, MUTED,
+            ))
+            if (localAuditors.isNotEmpty()) {
+                addView(spacer(12))
+                addView(noticeCard(R.drawable.fw_card_warning) {
                     addView(text(
                         "Auditor ${localAuditors.joinToString(", ")} is view-only in this app and has no signing path.",
-                        11f, WARN,
+                        13f, TEXT,
                     ))
-                }
-            })
-            if (!acc?.room.isNullOrEmpty()) {
-                addView(spacer(12))
-                addView(card {
-                    addView(text("Room ID", 13f, MUTED, bold = true))
-                    addView(spacer(4))
-                    addView(text(acc!!.room, 11f, TEXT, mono = true))
-                    addView(spacer(10))
-                    addView(secondary("Copy room id", R.drawable.copy_24) { copy(acc.room) })
                 })
             }
-            addView(spacer(12))
-            addView(primary("Open distributed signing") { showDistributedSigning() })
+            deviceShareWarning()?.let { warning ->
+                addView(spacer(12))
+                addView(noticeCard(R.drawable.fw_card_warning) { addView(text(warning, 13f, TEXT)) })
+            }
+            addView(spacer(22))
+            addView(primary("Co-sign a payment") { showDistributedSigning() })
             addView(spacer(8))
-            addView(text("Signer: start waiting first. Initiator: start after the signer is ready.", 11f, MUTED))
-            addView(spacer(10))
-            addView(secondary("Roles & policy") { showRoles() })
-            addView(spacer(6))
-            addView(text(Roles.DISCLAIMER, 10f, MUTED))
-            addView(spacer(16))
-            addView(text("Recent sessions", 12f, MUTED, bold = true))
-            addView(spacer(6))
-            addView(text(log, 10f, TEXT, mono = true))
+            addView(text("The signer starts waiting first; the phone that built the payment sends after.", 12f, MUTED).apply {
+                gravity = Gravity.CENTER
+            })
+            if (!acc?.room.isNullOrEmpty()) {
+                addView(spacer(22))
+                labelled(
+                    "Room id", text(FrostFormat.breakable(acc!!.room, 8), 13f, TEXT, mono = true),
+                    action = inlineAction(L.t("copy"), "Copy room id") { copy(acc.room) },
+                )
+            }
+            addView(spacer(22))
+            addView(listGroup(listRow(
+                title = "Roles and policy",
+                subtitle = "Who may sign in this app",
+                icon = R.drawable.users_24,
+                onClick = { showRoles() },
+            )))
+            addView(spacer(22))
+            addView(sectionLabel("Recent sessions"))
+            addView(spacer(8))
+            if (sessions.isEmpty()) {
+                addView(text("No signing sessions on this phone yet.", 14f, MUTED))
+            } else {
+                addView(listGroup(sessions.take(10).map { o ->
+                    listRow(
+                        title = o.optString("status").replace('-', ' '),
+                        subtitle = o.optString("time"),
+                        value = o.optString("txid").take(8).ifEmpty { "\u2014" },
+                        valueSub = "sighash " + o.optString("sighash").take(8),
+                    )
+                }))
+            }
+            addView(spacer(14))
+            addView(text(Roles.DISCLAIMER, 12f, MUTED))
         })
     }
 
     private fun showSettings() {
-        val server = input("lightwalletd URL").apply {
-            setText(store.account?.server ?: DEFAULT_SERVER)
+        val acc = store.account
+        val server = input("lightwalletd URL", mono = true).apply {
+            setText(acc?.server ?: DEFAULT_SERVER)
         }
         render(navPage("settings", L.t("settings")) {
-            addView(text("Network", 13f, MUTED, bold = true))
-            addView(spacer(6))
-            addView(server)
-            addView(spacer(8))
-            addView(secondary("Test server") {
-                busy("Querying lightwalletd…") {
-                    try {
-                        val info = walletServerInfo(server.text.toString().trim())
-                        main.post {
-                            hideBusy()
-                            val newServer = server.text.toString().trim()
-                            requireUserAuth("Change the network server") {
-                                val before = store.account?.server ?: ""
-                                store.account?.let { a -> store.saveAccount(a.copy(server = newServer)) }
-                                store.appendAudit(localActor(), "server_change", before, newServer)
-                                AlertDialog.Builder(this@MainActivity)
-                                    .setTitle("lightwalletd")
-                                    .setMessage("chain: ${info.chainName}\nversion: ${info.version}\nheight: ${info.blockHeight}\nserver: $newServer")
-                                    .setPositiveButton("OK", null).show()
+            if (acc != null) {
+                val local = store.localShareIds()
+                addView(sectionLabel("Vault"))
+                addView(spacer(8))
+                addView(listGroup(
+                    listRow(
+                        title = L.t("participants"),
+                        subtitle = "${acc.threshold} of ${acc.participants.size} \u00b7 " +
+                            if (local.isEmpty()) "no share on this phone" else "this phone: ${local.joinToString(", ")}",
+                        icon = R.drawable.users_24,
+                        onClick = { showParticipants() },
+                    ),
+                    listRow(
+                        title = L.t("signing"),
+                        subtitle = "Review-first co-signing",
+                        icon = R.drawable.transaction_filled_24,
+                        onClick = { showSigning() },
+                    ),
+                    listRow(
+                        title = "Roles and audit log",
+                        subtitle = "Application policy and its local log",
+                        icon = R.drawable.chart_24,
+                        onClick = { showRoles() },
+                    ),
+                    listRow(
+                        title = "Device identities and roster",
+                        subtitle = "Which phone holds which share",
+                        icon = R.drawable.shield_24,
+                        onClick = { showRoster() },
+                    ),
+                ))
+                addView(spacer(24))
+            }
+            labelled(
+                "Server", server,
+                action = inlineAction("Test and save", "Test the server and save it") {
+                    busy("Querying lightwalletd\u2026") {
+                        try {
+                            val info = walletServerInfo(server.text.toString().trim())
+                            main.post {
+                                hideBusy()
+                                val newServer = server.text.toString().trim()
+                                requireUserAuth("Change the network server") {
+                                    val before = store.account?.server ?: ""
+                                    store.account?.let { a -> store.saveAccount(a.copy(server = newServer)) }
+                                    store.appendAudit(localActor(), "server_change", before, newServer)
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("lightwalletd")
+                                        .setMessage("chain: ${info.chainName}\nversion: ${info.version}\nheight: ${info.blockHeight}\nserver: $newServer")
+                                        .setPositiveButton("OK", null).show()
+                                }
                             }
+                        } catch (t: Throwable) {
+                            main.post { hideBusy(); showError("Server unreachable", t) }
                         }
-                    } catch (t: Throwable) {
-                        main.post { hideBusy(); showError("Server unreachable", t) }
                     }
+                },
+                caption = "lightwalletd on testnet. Saving asks for the device lock and is logged.",
+            )
+            addView(spacer(24))
+            val languages = listOf("en" to "EN", "kk" to "\u049A\u0410\u0417", "ru" to "\u0420\u0423\u0421")
+            labelled(L.t("language"), segmented(
+                languages.map { it.second },
+                languages.indexOfFirst { it.first == L.lang }.coerceAtLeast(0),
+                "Language",
+            ) { i ->
+                L.save(this@MainActivity, languages[i].first)
+                showSettings()
+            })
+            addView(spacer(24))
+            val currencies = listOf("" to "ZEC", "kzt" to "\u20B8 KZT", "usd" to "$ USD")
+            labelled(L.t("currency"), segmented(
+                currencies.map { it.second },
+                currencies.indexOfFirst { it.first == fiatCurrency }.coerceAtLeast(0),
+                "Currency",
+            ) { i ->
+                val code = currencies[i].first
+                fiatCurrency = code
+                prefs().edit().putString("fiat_currency", code).apply()
+                if (code.isNotEmpty()) refreshRate()
+            }, caption = "The rate comes from a public API, which sees your IP. Cached for 10 minutes.")
+            addView(spacer(24))
+            addView(sectionLabel("Security"))
+            addView(spacer(8))
+            addView(noticeCard(R.drawable.fw_card) {
+                addView(text("Share protection", 12f, MUTED))
+                addView(spacer(2))
+                addView(text(sealModeLabel(), 14f, TEXT))
+                addView(spacer(4))
+                addView(text(sealHonestyLine(), 12f, MUTED))
+                if (acc != null) {
+                    addView(spacer(12))
+                    addView(text("Group key", 12f, MUTED))
+                    addView(spacer(2))
+                    addView(text(FrostFormat.breakable(acc.fvkHex.take(64), 8), 13f, TEXT, mono = true))
                 }
+                addView(spacer(12))
+                addView(text("This phone", 12f, MUTED))
+                addView(spacer(2))
+                addView(text(
+                    DeviceIdentity.labelOrUnavailable(store.stateDir).removePrefix("Device identity "),
+                    13f, TEXT, mono = true,
+                ))
             })
-            addView(spacer(18))
-            addView(text(L.t("language"), 10f, MUTED, bold = true))
-            addView(spacer(6))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                listOf("en" to "EN", "kk" to "\u049A\u0410\u0417", "ru" to "\u0420\u0423\u0421")
-                    .forEachIndexed { i, (code, label) ->
-                        if (i > 0) {
-                            addView(View(this@MainActivity).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(8), 1)
-                            })
-                        }
-                        val languageButton = secondary(label) {
-                            L.save(this@MainActivity, code)
-                            showSettings()
-                        }
-                        if (L.lang == code) {
-                            (languageButton as MaterialButton).apply {
-                                strokeColor = android.content.res.ColorStateList.valueOf(ACCENT)
-                                setTextColor(ACCENT)
-                                isSelected = true
-                            }
-                        }
-                        addView(languageButton, LinearLayout.LayoutParams(0, dp(46), 1f))
-                    }
-            })
-            addView(spacer(14))
-            addView(text(L.t("currency"), 10f, MUTED, bold = true))
-            addView(spacer(6))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                listOf("" to "ZEC", "kzt" to "\u20B8 KZT", "usd" to "$ USD")
-                    .forEachIndexed { i, (code, label) ->
-                        if (i > 0) {
-                            addView(View(this@MainActivity).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(8), 1)
-                            })
-                        }
-                        val button = secondary(label) {
-                            fiatCurrency = code
-                            prefs().edit().putString("fiat_currency", code).apply()
-                            if (code.isNotEmpty()) refreshRate()
-                            showSettings()
-                        }
-                        if (fiatCurrency == code) {
-                            (button as MaterialButton).apply {
-                                strokeColor = android.content.res.ColorStateList.valueOf(ACCENT)
-                                setTextColor(ACCENT)
-                            }
-                        }
-                        addView(button, LinearLayout.LayoutParams(0, dp(46), 1f))
-                    }
-            })
-            addView(spacer(6))
-            addView(text("Rate from a public API; it reveals your IP. Cached for 10 min.", 10f, MUTED))
-            addView(spacer(18))
-            addView(text(L.t("about"), 10f, MUTED, bold = true))
-            addView(spacer(6))
-            addView(secondary("How the 2-of-3 vault works") { showHowItWorks() })
+            addView(spacer(24))
+            addView(sectionLabel(L.t("about")))
             addView(spacer(8))
-            addView(secondary("Roles & audit log") { showRoles() })
-            addView(spacer(8))
-            addView(secondary("Diagnostics (developer)") {
-                startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java))
-            })
-            addView(spacer(10))
-            addView(text("Group key ak: ${store.account?.fvkHex?.take(32) ?: "—"}…", 10f, MUTED, mono = true))
-            addView(spacer(4))
-            addView(text(DeviceIdentity.labelOrUnavailable(store.stateDir), 10f, MUTED, mono = true))
-            addView(spacer(4))
-            addView(text("Share protection: ${sealModeLabel()}", 10f, MUTED))
-            addView(spacer(4))
-            addView(text(sealHonestyLine(), 10f, MUTED))
-            addView(spacer(10))
-            addView(secondary("Device identities & roster") { showRoster() })
-            addView(spacer(18))
-            addView(text("Danger zone", 13f, DANGER, bold = true))
-            addView(spacer(6))
-            addView(dangerOutline("Delete wallet from this device") { confirmDelete() })
-            addView(spacer(18))
-            addView(text("Testnet prototype. Never use it with real funds.", 11f, MUTED))
+            addView(listGroup(
+                listRow(
+                    title = "How the vault works",
+                    subtitle = "Shares, review-first signing, roles",
+                    onClick = { showHowItWorks() },
+                ),
+                listRow(
+                    title = "Diagnostics",
+                    subtitle = "For developers",
+                    onClick = { startActivity(Intent(this@MainActivity, DiagnosticsActivity::class.java)) },
+                ),
+            ))
+            if (acc != null) {
+                addView(spacer(28))
+                addView(sectionLabel("Danger zone"))
+                addView(spacer(8))
+                addView(dangerOutline("Delete the vault from this phone") { confirmDelete() })
+                addView(spacer(8))
+                addView(text("Removes this phone's share and database. Asks for the device lock.", 12f, MUTED))
+            }
+            addView(spacer(24))
+            addView(text("Testnet prototype. Never use it with real funds.", 12f, MUTED))
         })
     }
 
