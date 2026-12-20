@@ -1,4 +1,4 @@
-# Status — 2026-12-19
+# Status — 2026-12-20
 
 This file records what is actually verified, what is partial, and what is only implemented in source. It is updated at the end of each work session.
 
@@ -59,12 +59,45 @@ Legend: **VERIFIED** — executed and observed; **PARTIAL** — built or partly 
 | `FrostFormatTest` (8 JVM tests) | VERIFIED — 8 passed |
 | `MainActivity` moved to the new components | DONE for every screen: home, Send (live checks, disabled button with the reason), Receive and Invoice (QR tile, whole address, ZIP-321 link), onboarding, distributed setup and co-signing, the signer's and the sender's review (`ReviewScreen` via `SignerReviewMapping`), the sender's progress (`ProgressScreen`), the signer's results, History and the transaction, Settings, Participants, Roles and audit, Signing, Device identities, How the vault works, the busy overlay and Diagnostics. Every dialog is a bottom sheet (`ui/FrostSheet.kt`), every notice a pill instead of a platform toast. Dark and light themes, chosen in Settings → Appearance (dark by default). Signing, proving, broadcast, roster and authorization calls unchanged; the unreachable legacy blind-signer wrapper was removed |
 | Gradle (8.7, AGP 8.5.2, SDK 34, JDK 21): `assembleDebug testDebugUnitTest lintDebug` | VERIFIED — build successful, **101 unit tests passed**, lint **0 errors** (NewApi in the generated UniFFI binding is excluded in `app/lint.xml`: it picks `java.lang.ref.Cleaner` only after a runtime check). The APK holds no `libfrost_core_prototype.so`, because `build_native.sh` (cargo-ndk) was not run, so it is not a runnable wallet yet |
-| Real phone or emulator | NOT RUN — no device, and no KVM for an emulator in this environment |
+| Real phone or emulator | NOT RUN in that session — run on 2026-12-20, see Session 3 |
 | Kotlin sources + R compiled (kotlinc 2.0.21 against Android 14, AppCompat 1.7, Material 1.12) | VERIFIED — no Gradle/SDK here; Gradle `assembleDebug` not run in this session |
 | JVM tests (all 13 files, incl. `SignerReviewMappingTest`, `AppearanceTest`) | VERIFIED — **101 passed** (kotlinc + JUnit, and again through Gradle) |
 | Screens rendered with Robolectric native graphics | VERIFIED visually: home, welcome, settings, send (filled, over balance, invalid address; checks through the real Rust core), receive, invoice (form, created), set up on this phone, restore view-only, set up across phones, co-sign, review (clean, warning, refused, cannot decode), progress (waiting, ready, sent, failed), signer signed and refused, history (with rows, empty), transaction, participants, roles, signing, device identities, how the vault works, sheets (delete, export, role, address), busy overlay, notice pill, diagnostics, and the light theme (home, send, review, receive, settings, delete sheet) — 41 in `docs/design/screenshots/` |
 
 Defect fixed: 12 Rust tests read fixtures from `/home/cabbit/...`; they now use `CARGO_MANIFEST_DIR/../<file>` (the `.bin` fixtures are in the repo root), and `ZKF_*` overrides still work. `route_b_verify` failed on a clean checkout before this. `route_d` also overwrote the checked-in `route-d-tx.bin` (whose txid `route_b_verify` pins) with a freshly proven transaction; it now writes to `CARGO_TARGET_TMPDIR`.
+
+## Session 3 — 2026-12-20 (Fold design on an emulator)
+
+| Check | Result |
+|---|---|
+| Rust core for Android: `ABIS=x86_64 bash android/build_native.sh` (cargo-ndk 4.1.2, NDK 26.3) | VERIFIED — `libfrost_core_prototype.so` (x86_64) built into `jniLibs/` (git-ignored) and packed into the APK |
+| Gradle `assembleDebug testDebugUnitTest lintDebug` | VERIFIED — build successful, **104 unit tests passed** (3 new in `BiometricGateTest`), lint **0 errors** |
+| Robolectric renders (`docs/design/screenshots/`) | VERIFIED — 12 render tests pass; the delete sheet re-rendered with its new title |
+| Android 11 emulator (x86_64, Pixel 5 profile, software rendering), PIN set | VERIFIED — APK installed and run |
+| "Set up on this phone": DKG in Rust, share sealed behind the device lock | VERIFIED after the fix below — system PIN prompt shown, Settings reports "device-lock bound Keystore key" |
+| Diagnostics on the device: 2-of-3 DKG, Orchard view, RedPallas threshold signature | VERIFIED — `RESULT: PASS` |
+| Dark and light themes on the device, switch in Settings → Appearance | VERIFIED — screens recreated in the new theme, status and navigation bar icons follow it |
+| Sync with testnet lightwalletd | NOT VERIFIED here — the emulator has no route to the server from this environment ("Cannot reach the server") |
+| Screenshots from the device | 12 in `docs/design/screenshots/device-*.png`, listed in `DESIGN_SYSTEM.md` → "On an emulator" |
+
+Defects found on the emulator and fixed:
+
+- **Every prompt that unlocks the share-sealing key failed.** `BiometricGate` asked for
+  `BIOMETRIC_WEAK | DEVICE_CREDENTIAL` together with a `CryptoObject`; AndroidX refuses that
+  ("Crypto-based authentication is not supported for Class 2 (Weak) biometrics"), so a new vault
+  could only be saved under the legacy seal. Prompts with a key now ask for
+  `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` (strong only below API 30), matching the key itself;
+  prompts without a key are unchanged. `BiometricGate.authenticatorsFor` + `BiometricGateTest`.
+- A vault made offline has no unified address until the first sync: Home, Receive and Invoice
+  showed blank space, and Copy/Share handed out an empty string. They now explain that the
+  address comes with the first sync and offer Sync now.
+- The tab bar's shadow was clipped to its container's padding (square grey corners on the light
+  theme). Fixed with `clipToPadding = false` and a 3 dp elevation.
+- The manual Sync, key ceremony and legacy DKG sheets showed raw core errors ("transport
+  error"); they now go through the same plain-language mapping as the other error sheets.
+- After a dark/light switch Settings reopened at the top; it now keeps its scroll position.
+- The delete sheet said "Delete wallet?" under a "Delete the vault" button; it now says
+  "Delete the vault?".
 
 ## Known gaps
 

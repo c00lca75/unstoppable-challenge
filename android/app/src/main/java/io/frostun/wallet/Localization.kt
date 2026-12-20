@@ -78,6 +78,12 @@ object L {
         "recipient" to mapOf("en" to "Recipient", "kk" to "Алушы", "ru" to "Получатель"),
         "paste" to mapOf("en" to "Paste from clipboard", "kk" to "Алмасу буферінен қою", "ru" to "Вставить из буфера"),
         "review" to mapOf("en" to "Review transaction", "kk" to "Мәмілені тексеру", "ru" to "Проверить транзакцию"),
+        "address_pending" to mapOf("en" to "No address yet", "kk" to "Мекенжай әлі жоқ", "ru" to "Адреса пока нет"),
+        "address_pending_body" to mapOf(
+            "en" to "The vault address is ready after the first sync with the server.",
+            "kk" to "Қойма мекенжайы сервермен алғашқы синхрондаудан кейін дайын болады.",
+            "ru" to "Адрес хранилища появится после первой синхронизации с сервером.",
+        ),
         "sync_now" to mapOf("en" to "Sync now", "kk" to "Қазір синхрондау", "ru" to "Синхронизировать"),
         "testnet" to mapOf("en" to "Testnet", "kk" to "Тесттік желі", "ru" to "Тестнет"),
         "distributed" to mapOf("en" to "Distributed", "kk" to "Таратылған", "ru" to "Распределённый"),

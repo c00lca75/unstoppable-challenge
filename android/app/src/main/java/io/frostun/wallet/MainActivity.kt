@@ -84,6 +84,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var noticeLayer: FrameLayout
     private var noticeView: TextView? = null
     private var nightAtCreate = true
+
+    /** The scroll view of the tab page on screen, to keep its place across a theme change. */
+    private var tabScroll: ScrollView? = null
     private val hideNotice = Runnable { dismissNotice() }
     private var overlay: View? = null
     private val io = Executors.newSingleThreadExecutor()
@@ -189,6 +192,9 @@ class MainActivity : AppCompatActivity() {
         // After a theme change the activity is recreated; return to Settings, and only there.
         if (savedInstanceState?.getString(KEY_SCREEN) == "settings" && store.hasWallet()) {
             showSettings()
+            // Back where the Appearance row was tapped, not at the top.
+            val y = savedInstanceState.getInt(KEY_SCROLL)
+            tabScroll?.let { sv -> sv.post { sv.scrollTo(0, y) } }
         } else {
             showWelcome()
         }
@@ -217,6 +223,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_SCREEN, currentScreen)
+        tabScroll?.let { outState.putInt(KEY_SCROLL, it.scrollY) }
     }
 
     /** Device-credential fallback on API 24–29 (see [BiometricGate]). */
@@ -666,24 +673,26 @@ class MainActivity : AppCompatActivity() {
             addView(spacer(26))
             addView(rule())
             addView(spacer(16))
+            val hasAddress = acc.unifiedAddress.isNotEmpty()
             addView(rowBetween(
-                sectionLabel("Address"),
-                TextView(this@MainActivity).apply {
-                    text = L.t("copy")
-                    textSize = 13f
-                    typeface = sans(true)
-                    setTextColor(TEXT)
-                    setPadding(dp(12), dp(8), 0, dp(8))
-                    contentDescription = "Copy address"
-                    setOnClickListener { copy(acc.unifiedAddress) }
+                sectionLabel(L.t("address")),
+                if (hasAddress) {
+                    inlineAction(L.t("copy"), "Copy address") { copy(acc.unifiedAddress) }
+                } else {
+                    inlineAction(L.t("sync_now"), "Sync to get the vault address") { doSync() }
                 },
             ))
             addView(spacer(8))
-            // Whole address, first and last 6 characters strong (design: addresses are never cut).
-            addView(FrostUi.addressText(this@MainActivity, acc.unifiedAddress).apply {
-                setTextIsSelectable(false)
-                setOnClickListener { showAddress(acc.unifiedAddress) }
-            })
+            if (hasAddress) {
+                // Whole address, first and last 6 characters strong (design: addresses are never cut).
+                addView(FrostUi.addressText(this@MainActivity, acc.unifiedAddress).apply {
+                    setTextIsSelectable(false)
+                    setOnClickListener { showAddress(acc.unifiedAddress) }
+                })
+            } else {
+                // Offline vault: the address needs the server once (wallet import), so say so.
+                addView(text(L.t("address_pending_body"), 14f, MUTED))
+            }
             addView(spacer(26))
             addView(rule())
             addView(spacer(16))
@@ -964,7 +973,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun offerRetryNewVault(material: NewVaultMaterial) {
         if (pendingNewVault !== material) return
-        if (AuthSealer.supported() && BiometricGate.availability(this) != BiometricGate.Availability.READY) {
+        if (AuthSealer.supported() && BiometricGate.availability(this, crypto = true) != BiometricGate.Availability.READY) {
             // Device lock cannot be used now: save explicitly with legacy sealing.
             FrostSheet(this@MainActivity)
                 .setTitle("Device lock unavailable")
@@ -1201,6 +1210,10 @@ class MainActivity : AppCompatActivity() {
         currentScreen = "receive"
         val acc = store.account ?: return
         render(page(title = L.t("receive")) {
+            if (acc.unifiedAddress.isEmpty()) {
+                addView(addressPending())
+                return@page
+            }
             addView(text("Payments to this address go to the shared vault.", 14f, MUTED))
             addView(spacer(20))
             qrTile(acc.unifiedAddress, "QR code of the vault address")?.let { addView(it) }
@@ -1251,6 +1264,30 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { gravity = Gravity.CENTER_HORIZONTAL }
         }
+    }
+
+    /**
+     * Receive and Invoice before the vault has an address: a vault made offline
+     * gets its unified address on the first sync, so there is nothing to show,
+     * copy or share yet.
+     */
+    private fun addressPending(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(noticeCard(R.drawable.fw_card_muted) {
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            addView(text(L.t("address_pending"), 17f, TEXT, bold = true))
+            addView(spacer(6))
+            addView(text(L.t("address_pending_body"), 14f, MUTED))
+        })
+        addView(spacer(20))
+        addView(primary(L.t("sync_now")) { doSync() })
+        addView(spacer(20))
+        addView(noticeCard(R.drawable.fw_card_warning) {
+            addView(text(
+                "Testnet only. Send tZEC from a faucet or another testnet wallet, then sync.",
+                13f, TEXT,
+            ))
+        })
     }
 
     /** A padded card on one of the fw_card_* backgrounds. */
@@ -1519,6 +1556,10 @@ class MainActivity : AppCompatActivity() {
     private fun showInvoice() {
         currentScreen = "invoice"
         val acc = store.account ?: return
+        if (acc.unifiedAddress.isEmpty()) {
+            render(page(title = L.t("invoice"), backTo = { showDashboard() }) { addView(addressPending()) })
+            return
+        }
         val (amount, amountBox) = amountField()
         val memo = input("Order number or note (optional)").apply {
             filters = arrayOf(android.text.InputFilter.LengthFilter(INVOICE_MEMO_MAX_CHARS))
@@ -3270,7 +3311,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmDelete() {
         FrostSheet(this)
-            .setTitle("Delete wallet?")
+            .setTitle("Delete the vault?")
             .setMessage("This device's share, wallet database and account will be destroyed.\n\nWithout an exported participant backup this vault cannot be restored from this device. Funds stay on-chain but become unreachable if fewer than two shares remain.\n\nThis cannot be undone. The device lock is required.")
             .setDestructiveButton("Delete forever") { _, _ ->
                 requireUserAuth("Delete the vault from this device") {
@@ -3506,11 +3547,7 @@ class MainActivity : AppCompatActivity() {
                         } catch (t: Throwable) {
                             main.post {
                                 hideBusy()
-                                FrostSheet(this@MainActivity)
-                                    .setTitle("Key ceremony failed")
-                                    .setMessage(errText(t))
-                                    .setPositiveButton("OK", null)
-                                    .show()
+                                showError("Key ceremony failed", t)
                             }
                         }
                     }
@@ -3613,11 +3650,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Throwable) {
                     main.post {
                         hideBusy()
-                        FrostSheet(this@MainActivity)
-                            .setTitle("Legacy DKG failed")
-                            .setMessage(errText(e))
-                            .setPositiveButton("OK", null)
-                            .show()
+                        showError("Legacy DKG failed", e)
                     }
                 }
             }
@@ -4255,12 +4288,7 @@ class MainActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 main.post {
                     hideBusy()
-                    FrostSheet(this@MainActivity)
-                        .setTitle("Sync failed")
-                        .setMessage(errText(t))
-                        .setPositiveButton("Retry") { _, _ -> doSync() }
-                        .setNegativeButton("Close", null)
-                        .show()
+                    showError("Sync failed", t, retry = { doSync() })
                 }
             }
         }
@@ -4633,6 +4661,7 @@ class MainActivity : AppCompatActivity() {
             isVerticalScrollBarEnabled = false
             addView(ll)
         }
+        tabScroll = scroll
         val content: View
         if (onRefresh != null) {
             val srl = SwipeRefreshLayout(this).apply {
@@ -4664,11 +4693,14 @@ class MainActivity : AppCompatActivity() {
         val outer = FrameLayout(this).apply {
             setPadding(dp(16), dp(6), dp(16), dp(12))
             setBackgroundColor(BG)
+            // Let the pill's shadow fall into the padding. Clipped to the padding
+            // box, it showed as square grey corners under the pill on the light theme.
+            clipToPadding = false
         }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundResource(R.drawable.fw_nav_bar)
-            elevation = dp(8).toFloat()
+            elevation = dp(3).toFloat()
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         val entries = listOf(
@@ -5020,6 +5052,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val KEY_SCREEN = "screen"
+        const val KEY_SCROLL = "scroll"
         /** A Zcash memo field holds 512 bytes. */
         const val MEMO_MAX_BYTES = 512
         /** Fee assumed before the proposal exists; the review shows the real one. */

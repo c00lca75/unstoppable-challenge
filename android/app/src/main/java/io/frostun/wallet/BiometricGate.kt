@@ -15,7 +15,11 @@ import javax.crypto.Cipher
  *
  * - Android 11+ (API 30): BIOMETRIC_WEAK | DEVICE_CREDENTIAL through
  *   [BiometricPrompt]; a CryptoObject can be attached so the Keystore key is
- *   unlocked only for this one operation.
+ *   unlocked only for this one operation. With a CryptoObject the prompt asks
+ *   for BIOMETRIC_STRONG | DEVICE_CREDENTIAL, the same classes the sealing key
+ *   accepts ([AuthSealer]); AndroidX refuses a CryptoObject with BIOMETRIC_WEAK
+ *   ("Crypto-based authentication is not supported for Class 2 (Weak)
+ *   biometrics"), which made every crypto-bound prompt fail on API 30+.
  * - Android 7–10 (API 24–29): BiometricPrompt supports biometrics only for
  *   crypto-bound keys and does not accept DEVICE_CREDENTIAL. The gate falls
  *   back to the system device-credential confirmation screen (Keyguard) for
@@ -40,13 +44,23 @@ object BiometricGate {
         UNKNOWN,
     }
 
-    fun allowedAuthenticators(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    /** [crypto]: the prompt unlocks a Keystore key, which needs a Class 3 (strong) biometric. */
+    fun allowedAuthenticators(crypto: Boolean = false): Int =
+        authenticatorsFor(Build.VERSION.SDK_INT, crypto)
+
+    /** Pure for tests: which authenticator classes a prompt may offer. */
+    fun authenticatorsFor(sdk: Int, crypto: Boolean): Int {
+        val biometric = if (crypto) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG
         } else {
             BiometricManager.Authenticators.BIOMETRIC_WEAK
         }
+        return if (sdk >= Build.VERSION_CODES.R) {
+            biometric or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            biometric
+        }
+    }
 
     /** Clears transient prompt state after an activity recreation. */
     fun resetPromptState() {
@@ -54,14 +68,10 @@ object BiometricGate {
         pendingCredential = null
     }
 
-    fun availability(context: Context): Availability {
+    fun availability(context: Context, crypto: Boolean = false): Availability {
         val manager = BiometricManager.from(context)
         val result = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                manager.canAuthenticate(allowedAuthenticators())
-            } else {
-                manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
-            }
+            manager.canAuthenticate(allowedAuthenticators(crypto))
         } catch (_: Throwable) {
             return Availability.UNSUPPORTED
         }
@@ -95,7 +105,7 @@ object BiometricGate {
             onFailure("Another authorization is already in progress.")
             return
         }
-        val status = availability(activity)
+        val status = availability(activity, crypto = cipher != null)
         when {
             status == Availability.READY -> launch(activity, title, subtitle, cipher, onAuthorized, onFailure)
 
@@ -179,7 +189,7 @@ object BiometricGate {
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
-            .setAllowedAuthenticators(allowedAuthenticators())
+            .setAllowedAuthenticators(allowedAuthenticators(crypto = cipher != null))
             .apply {
                 if (!supportsDeviceCredentialInPrompt()) {
                     setNegativeButtonText("Use screen lock")

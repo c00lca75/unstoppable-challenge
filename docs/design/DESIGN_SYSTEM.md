@@ -334,6 +334,46 @@ Light theme (Settings → Appearance → Light), same code and data:
 Sheets are drawn over the screen they open from with the dim scrim, as on a phone. The busy
 spinner does not animate under Robolectric, so that card shows only its text.
 
+## On an emulator
+
+The debug APK with the Rust core built for x86_64 (`cargo ndk`, see `android/build_native.sh`),
+on an Android 11 emulator (Pixel 5 profile, 1080×2340, software rendering). The vault was made
+with "Set up on this phone" and sealed behind the device lock (PIN prompt drawn by Android). The
+emulator cannot reach lightwalletd from this environment, so the balance shows a dash, the
+address waits for the first sync and Sync fails with a plain sentence. Diagnostics ran a 2-of-3
+DKG and a RedPallas threshold signature in the Rust core on the device: `RESULT: PASS`.
+
+| Welcome | Home | Receive, no address yet | Sync failed |
+|---|---|---|---|
+| ![Welcome](screenshots/device-welcome.png) | ![Home](screenshots/device-home.png) | ![Receive](screenshots/device-receive-pending.png) | ![Sync failed](screenshots/device-sheet-sync.png) |
+
+| History | Settings, lower half | Delete sheet | Diagnostics |
+|---|---|---|---|
+| ![History](screenshots/device-history.png) | ![Settings](screenshots/device-settings.png) | ![Delete](screenshots/device-sheet-delete.png) | ![Diagnostics](screenshots/device-diagnostics.png) |
+
+| Home, light | Send, light | Receive, light | Settings, light |
+|---|---|---|---|
+| ![Home, light](screenshots/device-light-home.png) | ![Send, light](screenshots/device-light-send.png) | ![Receive, light](screenshots/device-light-receive.png) | ![Settings, light](screenshots/device-light-settings.png) |
+
+Fonts, sizes, spacing and colours match the Robolectric renders. What only the device showed,
+now fixed:
+
+- Every prompt that unlocks the sealing key failed: it offered Class 2 (weak) biometrics with a
+  Keystore key, which Android rejects ("Crypto-based authentication is not supported for
+  Class 2 (Weak) biometrics"), so a new vault could only be kept under the legacy seal. Such
+  prompts now ask for strong biometrics or the device credential, as the key does
+  (`BiometricGate.authenticatorsFor`, with a test).
+- The tab bar's shadow was clipped to its container's padding and showed as square grey
+  corners under the pill on the light theme. The container no longer clips it, and the
+  elevation is 3 dp so the whole shadow fits.
+- A vault made offline has no unified address until its first sync. Home, Receive and Invoice
+  showed an empty space, and Copy and Share handed out an empty string. They now say that the
+  address comes with the first sync and offer Sync now.
+- The manual Sync sheet showed the raw "transport error". It now uses the same plain sentences
+  as every other error sheet.
+- After switching between dark and light, Settings came back scrolled to the top. It keeps its
+  place now.
+
 The Send shots ran the address and amount checks through the real Rust core
 (`libfrost_core_prototype.so` built for the host with `--features wallet`, loaded through JNA).
 
@@ -351,9 +391,12 @@ The Send shots ran the address and amount checks through the real Rust core
   The old `card`, `chip`, `kv` and `dangerButton` helpers are gone, and so is the legacy blind
   signer, which had no entry point in the app.
 - Checked: `gradle assembleDebug testDebugUnitTest lintDebug` (Gradle 8.7, AGP 8.5.2, SDK 34):
-  build successful, 101 unit tests, lint 0 errors. Robolectric renders of every screen in the
-  dark theme and of the main screens in the light theme.
+  build successful, 104 unit tests, lint 0 errors. Robolectric renders of every screen in the
+  dark theme and of the main screens in the light theme. The APK with the Rust core on an
+  Android 11 emulator, both themes (see "On an emulator").
 - Outside the app's reach: the device-lock prompt (BiometricPrompt and the device credential
   screen) is drawn by Android. The app keeps it on purpose: the Keystore key that seals the
   shares only opens after that system check, and an in-app PIN pad would be weaker.
-- Not checked: a real phone or an emulator (this environment has no KVM).
+- Not checked: a real phone (fingerprint or face unlock, a real GPU, gestures), and screens
+  that need the network or several phones: a synced balance, signing between phones, the relay.
+  Those are covered by the Robolectric renders above, with a seeded vault.

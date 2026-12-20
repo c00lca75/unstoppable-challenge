@@ -75,7 +75,12 @@ The Rust binding still exists in `frost-core`.
 
 ## 2. Device authentication gate
 
-`BiometricGate` uses `BIOMETRIC_WEAK | DEVICE_CREDENTIAL`:
+`BiometricGate` uses `BIOMETRIC_WEAK | DEVICE_CREDENTIAL` for prompts that only
+confirm the user, and `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` for prompts that
+unlock a Keystore key (`CryptoObject`). AndroidX rejects a `CryptoObject` with
+Class 2 biometrics, and the sealing key accepts only strong biometrics or the
+device credential anyway; before this split every crypto-bound prompt failed on
+API 30+ (found on an Android 11 emulator, see `STATUS.md`, session 3):
 
 - Android 11+ (API 30+): enforced by `BiometricPrompt`, optionally with a
   `CryptoObject`. The wrap secret is sealed with an auth-bound Keystore key

@@ -94,6 +94,14 @@ Monochrome UI after the Fold wallet prototype, dark by default with a light them
 </p>
 
 Rendered with Robolectric from the app code and a seeded test vault, not phone captures.
+The same APK with the Rust core also ran on an Android 11 emulator, in both themes; those
+captures are in [`docs/design/DESIGN_SYSTEM.md`](docs/design/DESIGN_SYSTEM.md#on-an-emulator).
+
+<p>
+<img src="docs/design/screenshots/device-home.png" width="200" alt="Home on the emulator">
+<img src="docs/design/screenshots/device-light-settings.png" width="200" alt="Settings, light, on the emulator">
+<img src="docs/design/screenshots/device-diagnostics.png" width="200" alt="Diagnostics on the emulator: FROST sign PASS">
+</p>
 
 ## Security model in one paragraph
 
