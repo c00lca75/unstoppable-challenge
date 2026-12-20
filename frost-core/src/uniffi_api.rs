@@ -707,13 +707,28 @@ pub(crate) fn signer_view(
 /// coordinator's summary. `vault_address_hex` is the vault's own raw Orchard
 /// address (43 bytes, hex) used to classify change; pass an empty string to
 /// treat every output as a payment.
+///
+/// `ak_hex` is the vault's `ak` (32 bytes) or its whole full viewing key (96
+/// bytes, from which `ak` is taken). Only with the full viewing key can the
+/// outputs of a builder PCZT, which carries no `ock`, be read back: recipient,
+/// value and memo are recovered with the vault's OVKs.
 #[uniffi::export]
 pub fn inspect_pczt_for_signer(
     pczt_bytes: Vec<u8>,
     ak_hex: String,
     vault_address_hex: String,
 ) -> Result<SignerTxView, FfiError> {
-    let ak = arr32(&hexb(&ak_hex)?)?;
+    let key = hexb(&ak_hex)?;
+    let fvk = if key.len() == 96 {
+        let bytes: [u8; 96] = key.clone().try_into().expect("length checked");
+        Some(
+            orchard::keys::FullViewingKey::from_bytes(&bytes)
+                .ok_or_else(|| FfiError::Hex("not a valid Orchard full viewing key".into()))?,
+        )
+    } else {
+        None
+    };
+    let ak = arr32(if fvk.is_some() { &key[..32] } else { &key })?;
     let vault_address: Option<[u8; 43]> = if vault_address_hex.trim().is_empty() {
         None
     } else {
@@ -730,7 +745,8 @@ pub fn inspect_pczt_for_signer(
         Some(arr)
     };
 
-    let review = crate::intent::inspect_pczt(&pczt_bytes, ak, vault_address)?;
+    let review =
+        crate::intent::inspect_pczt_for_vault(&pczt_bytes, ak, vault_address, fvk.as_ref())?;
     Ok(signer_view(&review.intent, &review.spends))
 }
 

@@ -71,7 +71,7 @@ Defect fixed: 12 Rust tests read fixtures from `/home/cabbit/...`; they now use 
 | Check | Result |
 |---|---|
 | Rust core for Android: `ABIS=x86_64 bash android/build_native.sh` (cargo-ndk 4.1.2, NDK 26.3) | VERIFIED — `libfrost_core_prototype.so` (x86_64) built into `jniLibs/` (git-ignored) and packed into the APK |
-| Gradle `assembleDebug testDebugUnitTest lintDebug` | VERIFIED — build successful, **107 unit tests passed** (new: `BiometricGateTest`, `SecurityBridgeLookupTest`), lint **0 errors** |
+| Gradle `assembleDebug testDebugUnitTest lintDebug` | VERIFIED — build successful, **108 unit tests passed** (new: `BiometricGateTest`, `SecurityBridgeLookupTest`, internal-address change in `SignerReviewMappingTest`), lint **0 errors** |
 | Robolectric renders (`docs/design/screenshots/`) | VERIFIED — 12 render tests pass; the delete sheet re-rendered with its new title |
 | Android 11 emulator (x86_64, Pixel 5 profile, software rendering), PIN set | VERIFIED — APK installed and run |
 | "Set up on this phone": DKG in Rust, share sealed behind the device lock | VERIFIED after the fix below — system PIN prompt shown, Settings reports "device-lock bound Keystore key" |
@@ -79,8 +79,9 @@ Defect fixed: 12 Rust tests read fixtures from `/home/cabbit/...`; they now use 
 | Dark and light themes on the device, switch in Settings → Appearance | VERIFIED — screens recreated in the new theme, status and navigation bar icons follow it |
 | Sync with testnet lightwalletd | VERIFIED — through a local h2c→TLS gRPC bridge on the host (the emulator has no direct route out of this environment), set as the server in Settings: import, sync to tip 4 764 799, address, balance 0, invoice |
 | Set up across phones (roster-bound bootstrap DKG over `zkf-relay`) | VERIFIED — emulator as slot 01, slots 02 and 03 run by the Rust core on the host; one group key on all three, share sealed behind the device lock, roster on the phone shows the host identities |
-| Payment signed between phones | NOT VERIFIED — the initiator refuses a PCZT that does not spend the vault, and the new vault has no testnet funds |
-| Screenshots from the device | 23 in `docs/design/screenshots/device-*.png`, listed in `DESIGN_SYSTEM.md` → "On an emulator" |
+| Payment signed between phones | VERIFIED after the fixes below — participant 02 on the host built a PCZT with the wallet's builder spending a made-up note of the vault (no testnet funds) and started a session; the emulator decoded it (recipient, 0.25 ZEC, memo, fee, change), Approve and sign with the device lock, 2-of-3 RedPallas signature aggregated and verified under `rk` on the host. A second request rejected on the emulator; the host stopped with "slot 1 rejected". Not broadcast (the note is not on chain) |
+| Sender's own review and progress on the device | NOT VERIFIED — they start from a proposal over the vault's spendable notes; the vault has none |
+| Screenshots from the device | 27 in `docs/design/screenshots/device-*.png`, listed in `DESIGN_SYSTEM.md` → "On an emulator" |
 
 Defects found on the emulator and fixed:
 
@@ -112,6 +113,27 @@ Defects found on the emulator and fixed:
   (41 s → 2 s); `cargo test --features wallet`: all pass.
 - A successful manual sync left the previous "Sync error" line; the relay-timeout message
   said "second participant" in any vault size.
+- **No payment could be signed between phones (Rust core).** `inspect_pczt` read each output
+  back by passing the PCZT's `ock` (an outgoing *cipher* key) where an outgoing *viewing* key
+  belongs, and the wallet's builder leaves `ock` empty anyway; every output with a value was
+  "encrypted under an unknown outgoing viewing key", so the initiator refused to start and a
+  signer refused to sign. Outputs are now recovered from `ock` correctly when it is there and
+  otherwise with the vault's external and internal OVKs, derived by each device from its own
+  share and room (`inspect_pczt_for_vault`, used by the start, peek and commit paths and by the
+  app's own review, which now passes the full viewing key). Change to the vault's internal
+  address counts as change. `tests/pczt_output_recovery.rs` builds PCZTs with the builder.
+- **The initiator aborted every session (Rust core).** The relay echoes a device's own messages;
+  the authenticated `scommit`/`sshare` loops did not skip them and failed with "envelope claims
+  an invalid sender slot". `tests/distributed_signing.rs` runs a full 2-of-3 session over a
+  relay (DKG, request, review, approval, aggregate signature) and fails without the fix.
+- The review on the phone listed outputs as raw text (`valueZat-s-VKNKU=…`) and could not tell
+  change from payment: the bridge kept Kotlin's mangled getter names and dropped `isChange`.
+  An empty memo (ZIP 302 `0xF6`) showed as "�".
+- Found, not changed: from NU6.3 an Orchard bundle disables cross-address transfers, so the
+  wallet pays the recipient in the Ironwood pool and its change output brings a second spend of
+  the vault with its own randomizer. One FROST session signs one randomizer
+  (`SECURITY_FOUNDATION.md`, limit 4), so such a payment is refused before signing; the device
+  run used a NU6.2-height transaction. Signing several randomizers per session is protocol work.
 
 ## Known gaps
 

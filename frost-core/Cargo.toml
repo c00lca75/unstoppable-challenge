@@ -33,6 +33,7 @@ frost-core = "3"
 frost-rerandomized = "3"
 # Orchard keys / pczt types and the Pallas field
 orchard = { version = "0.16", default-features = false, features = ["std", "zeroize", "circuit"] }
+zcash_note_encryption = "0.5.1"
 ff = "0.14"
 # The exact PCZT crate revision the pinned Unstoppable SDK resolves (see research).
 # Serialization feature is provided by zcash_primitives? No: pczt carries its own.
@@ -88,6 +89,7 @@ hkdf = { version = "0.12", optional = true }
 zcash_primitives = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b" }
 zcash_protocol = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b" }
 tempfile = "3"
+incrementalmerkletree = "0.9"
 hex = "0.4"
 
 pczt = { git = "https://github.com/horizontalsystems/librustzcash", rev = "193a8d49d33fd1a80b2fe88431f8dcfec16f934b", features = ["orchard", "signer", "prover", "tx-extractor"] }

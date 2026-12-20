@@ -1343,7 +1343,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_frost_core_prototype_checksum_func_identity_verify_domain() != 5198.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_frost_core_prototype_checksum_func_inspect_pczt_for_signer() != 12943.toShort()) {
+    if (lib.uniffi_frost_core_prototype_checksum_func_inspect_pczt_for_signer() != 36708.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_frost_core_prototype_checksum_func_parse_pczt() != 22744.toShort()) {
@@ -4729,6 +4729,11 @@ public object FfiConverterSequenceTypeTxRow: FfiConverterRustBuffer<List<TxRow>>
          * coordinator's summary. `vault_address_hex` is the vault's own raw Orchard
          * address (43 bytes, hex) used to classify change; pass an empty string to
          * treat every output as a payment.
+         *
+         * `ak_hex` is the vault's `ak` (32 bytes) or its whole full viewing key (96
+         * bytes, from which `ak` is taken). Only with the full viewing key can the
+         * outputs of a builder PCZT, which carries no `ock`, be read back: recipient,
+         * value and memo are recovered with the vault's OVKs.
          */
     @Throws(FfiException::class) fun `inspectPcztForSigner`(`pcztBytes`: kotlin.ByteArray, `akHex`: kotlin.String, `vaultAddressHex`: kotlin.String): SignerTxView {
             return FfiConverterTypeSignerTxView.lift(

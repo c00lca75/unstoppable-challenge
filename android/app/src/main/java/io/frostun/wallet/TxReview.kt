@@ -122,7 +122,7 @@ object ReviewPolicy {
 
         val changeDetected = vaultAddress.isNotBlank() &&
             view.recipient != vaultAddress &&
-            view.outputs.any { it.contains(vaultAddress, ignoreCase = true) }
+            view.outputs.any { io.frostun.wallet.ui.SignerReviewMapping.isChange(it, vaultAddress) }
 
         val recipientListed = view.outputs.isEmpty() ||
             view.outputs.any { it.contains(view.recipient, ignoreCase = true) }

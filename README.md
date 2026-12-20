@@ -94,13 +94,15 @@ Monochrome UI after the Fold wallet prototype, dark by default with a light them
 </p>
 
 Rendered with Robolectric from the app code and a seeded test vault, not phone captures.
-The same APK with the Rust core also ran on an Android 11 emulator, in both themes; those
-captures are in [`docs/design/DESIGN_SYSTEM.md`](docs/design/DESIGN_SYSTEM.md#on-an-emulator).
+The same APK with the Rust core also ran on an Android 11 emulator, in both themes, and
+co-signed a 2-of-3 payment with a participant run on the host (the note was made up: no testnet
+funds); those captures are in [`docs/design/DESIGN_SYSTEM.md`](docs/design/DESIGN_SYSTEM.md#on-an-emulator).
 
 <p>
 <img src="docs/design/screenshots/device-home.png" width="200" alt="Home on the emulator">
 <img src="docs/design/screenshots/device-light-settings.png" width="200" alt="Settings, light, on the emulator">
-<img src="docs/design/screenshots/device-diagnostics.png" width="200" alt="Diagnostics on the emulator: FROST sign PASS">
+<img src="docs/design/screenshots/device-cosign-review.png" width="200" alt="Reviewing a payment request on the emulator">
+<img src="docs/design/screenshots/device-cosign-signed.png" width="200" alt="Signature share sent from the emulator">
 </p>
 
 ## Security model in one paragraph
@@ -167,7 +169,7 @@ There is no external audit. Do not use with real funds.
 
 ## Roadmap
 
-1. Finish device validation of the review-first flow (real PCZT, two emulators, testnet confirmation).
+1. Finish device validation of the review-first flow (a funded vault, a real phone, testnet confirmation) and sign several randomizers per session, which NU6.3 change outputs need.
 2. Identity backup / re-admission so a share can be restored on a new device.
 3. Invoice reconciliation: memo matching, expiry, reorg, double-pay.
 4. Multi-vault, device management, audit export.

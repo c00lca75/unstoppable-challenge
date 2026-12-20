@@ -379,10 +379,23 @@ the phone lists the host participants' identities.
 |---|---|---|
 | ![Send](screenshots/device-send-synced.png) | ![Signing](screenshots/device-signing.png) | ![Co-sign](screenshots/device-cosign-waiting.png) |
 
-Not run on the device: a payment between phones (the sender's review and progress, the signer's
-review and its results). The initiating phone refuses a PCZT that does not spend the vault's
-funds, and a new testnet vault has none; no faucet is reachable from here. Those screens are in
-the Robolectric renders above.
+Then a payment signed between phones. Participant 02 on the host built a PCZT with the wallet's
+transaction builder that spends a note of the vault (0.25 ZEC with a memo to a new address,
+change back to the vault) and started a session through the relay; the emulator, waiting in
+Co-sign, received it, decoded it and showed the review. Approve and sign asked for the device
+lock, the emulator sent its signature share, and participant 02 combined a 2-of-3 RedPallas
+signature that verifies under the spend's `rk`. A second request was rejected on the emulator,
+and participant 02 stopped with "slot 1 rejected this signing request". The note is made up (a
+new testnet vault has no funds and no faucet is reachable from here), so the transaction was
+not broadcast; the screens and the protocol are the real ones.
+
+| Review | Review, outputs and details | Reject | Signed |
+|---|---|---|---|
+| ![Review](screenshots/device-cosign-review.png) | ![Review details](screenshots/device-cosign-review-details.png) | ![Reject](screenshots/device-cosign-reject.png) | ![Signed](screenshots/device-cosign-signed.png) |
+
+Not run on the device: the sender's own review and progress (they start from a proposal built
+from the vault's spendable notes, and this vault has none). Those are in the Robolectric renders
+above.
 
 Fonts, sizes, spacing and colours match the Robolectric renders. What only the device showed,
 now fixed:
@@ -412,6 +425,19 @@ now fixed:
   comes, so every ceremony ran to its full timeout (3 minutes in the app) and phones started
   with different timeouts fell out of step. It now ends when the other phones have answered
   (`collect_roster_hellos`; the bootstrap test went from 41 s to 2 s and now checks it).
+- No payment could be signed between phones. The review read each output back with the PCZT's
+  `ock` as if it were an outgoing viewing key, and the wallet's builder leaves no `ock` at all,
+  so every output was "encrypted under an unknown outgoing viewing key" and the phone that built
+  the payment refused to start. The core now recovers outputs with the vault's own OVKs (both
+  phones derive the viewing key from their share), and counts change to the vault's internal
+  address as change (`inspect_pczt_for_vault`, tested on PCZTs from the builder).
+- The phone that started a session stopped at once with "envelope claims an invalid sender
+  slot": the relay echoes a device's own commitment back to it, and the authenticated signing
+  loops did not skip it (the older loops did). There was no test of a whole signing session;
+  `tests/distributed_signing.rs` now runs one over a relay and fails without the fix.
+- The phone's review listed outputs as raw text (`valueZat-s-VKNKU=124990000`), counted the
+  change as unknown and showed the empty memo as "�": Kotlin mangles the getters of unsigned
+  fields and the bridge kept the mangled name, and a ZIP 302 "no memo" was decoded as text.
 
 The Send shots ran the address and amount checks through the real Rust core
 (`libfrost_core_prototype.so` built for the host with `--features wallet`, loaded through JNA).
@@ -430,12 +456,13 @@ The Send shots ran the address and amount checks through the real Rust core
   The old `card`, `chip`, `kv` and `dangerButton` helpers are gone, and so is the legacy blind
   signer, which had no entry point in the app.
 - Checked: `gradle assembleDebug testDebugUnitTest lintDebug` (Gradle 8.7, AGP 8.5.2, SDK 34):
-  build successful, 107 unit tests, lint 0 errors. Robolectric renders of every screen in the
+  build successful, 108 unit tests, lint 0 errors. Robolectric renders of every screen in the
   dark theme and of the main screens in the light theme. The APK with the Rust core on an
   Android 11 emulator, both themes (see "On an emulator").
 - Outside the app's reach: the device-lock prompt (BiometricPrompt and the device credential
   screen) is drawn by Android. The app keeps it on purpose: the Keystore key that seals the
   shares only opens after that system check, and an in-app PIN pad would be weaker.
-- Not checked: a real phone (fingerprint or face unlock, a real GPU, gestures), and a payment
-  signed between phones (needs testnet funds). Those screens are covered by the Robolectric
-  renders above, with a seeded vault.
+- Not checked: a real phone (fingerprint or face unlock, a real GPU, gestures), and the
+  sender's own review and progress, which need a vault with spendable testnet funds. Those
+  screens are covered by the Robolectric renders above, with a seeded vault. A payment signed
+  between phones was run on the emulator (see "On an emulator").

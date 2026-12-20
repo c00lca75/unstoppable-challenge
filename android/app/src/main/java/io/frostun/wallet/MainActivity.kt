@@ -1336,6 +1336,16 @@ class MainActivity : AppCompatActivity() {
      * `vaultAddressHex` and PCZT outputs carry raw Orchard receivers, so prefer
      * the raw hex form and fall back to the unified address.
      */
+    /**
+     * The key the core inspects a PCZT with: the whole full viewing key when this
+     * phone has it, so outputs (recipient, amount, memo) can be read back with the
+     * vault's OVKs; a builder PCZT carries nothing else to read them with.
+     */
+    private fun inspectionKey(acc: VaultAccount?): String {
+        val fvk = acc?.fvkHex.orEmpty()
+        return if (fvk.length == 192) fvk else fvk.take(64)
+    }
+
     private fun vaultAddressForInspection(acc: VaultAccount?): String =
         acc?.orchardAddressHex?.takeIf { it.isNotBlank() }
             ?: acc?.unifiedAddress.orEmpty()
@@ -1853,7 +1863,7 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             var error: String? = null
             val inspected = try {
-                SecurityBridge.inspect(prop.pczt, akHex, address)
+                SecurityBridge.inspect(prop.pczt, inspectionKey(acc), address)
             } catch (t: Throwable) {
                 error = errText(t)
                 null
@@ -1981,7 +1991,7 @@ class MainActivity : AppCompatActivity() {
         val ak = acc.fvkHex.take(64)
         val address = vaultAddressForInspection(acc)
         val view = try {
-            SecurityBridge.inspect(prop.pczt, ak, address)
+            SecurityBridge.inspect(prop.pczt, inspectionKey(acc), address)
         } catch (t: Throwable) {
             showRefusalDialog("Signer inspection failed", errText(t))
             return null
@@ -3881,7 +3891,7 @@ class MainActivity : AppCompatActivity() {
 
                 val ctx = SignerContext(participant, localId, relay, passphrase, req)
                 val view = try {
-                    SecurityBridge.inspect(req.pczt, acc.fvkHex.take(64), vaultAddressForInspection(acc))
+                    SecurityBridge.inspect(req.pczt, inspectionKey(acc), vaultAddressForInspection(acc))
                 } catch (t: Throwable) {
                     signerContext = ctx
                     main.post { hideBusy(); showSignerInspectionFailed(ctx, errText(t)) }

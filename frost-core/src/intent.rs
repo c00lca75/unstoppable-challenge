@@ -28,7 +28,9 @@
 use std::cell::RefCell;
 
 use ff::PrimeField;
-use orchard::keys::OutgoingViewingKey;
+use orchard::keys::{FullViewingKey, OutgoingViewingKey, Scope};
+use orchard::note_encryption::{IronwoodDomain, OrchardDomain};
+use zcash_note_encryption::{try_output_recovery_with_ock, OutgoingCipherKey};
 use pczt::roles::signer::Signer;
 use pczt::roles::verifier::{OrchardError, Verifier};
 use pczt::Pczt;
@@ -90,6 +92,17 @@ pub struct TxOutput {
 impl TxOutput {
     /// The memo as displayable text: UTF-8 up to the first NUL, lossy.
     pub fn memo_text(&self) -> String {
+        // ZIP 302: a first byte above 0xF4 marks a memo that is not UTF-8 text.
+        // 0xF6 followed by zeros is "no memo"; anything else is shown as bytes
+        // rather than as mojibake.
+        match self.memo.first() {
+            Some(0xF6) if self.memo[1..].iter().all(|b| *b == 0) => return String::new(),
+            Some(b) if *b > 0xF4 => {
+                let end = self.memo.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+                return format!("binary memo, {end} bytes: {}", hex::encode(&self.memo[..end.min(16)]));
+            }
+            _ => {}
+        }
         let end = self
             .memo
             .iter()
@@ -338,6 +351,28 @@ pub fn inspect_pczt(
     ak: [u8; 32],
     vault_address: Option<[u8; 43]>,
 ) -> Result<PcztReview, FfiError> {
+    inspect_pczt_for_vault(pczt_bytes, ak, vault_address, None)
+}
+
+/// [`inspect_pczt`] for a signer that also holds the vault's full viewing key.
+///
+/// A PCZT from the wallet's builder carries no `ock`, so the only way to read
+/// an output back (recipient, value and memo) is the sender-side recovery with
+/// the OVK it was encrypted under. The wallet sends with the vault's external
+/// OVK and pays change with its internal OVK to its internal address; both are
+/// tried, and the internal address also counts as change. `fvk` must be
+/// derived from the caller's own share, never taken from the request.
+pub fn inspect_pczt_for_vault(
+    pczt_bytes: &[u8],
+    ak: [u8; 32],
+    vault_address: Option<[u8; 43]>,
+    fvk: Option<&FullViewingKey>,
+) -> Result<PcztReview, FfiError> {
+    let ovks: Vec<OutgoingViewingKey> = fvk
+        .map(|f| vec![f.to_ovk(Scope::External), f.to_ovk(Scope::Internal)])
+        .unwrap_or_default();
+    let internal_address =
+        fvk.map(|f| f.address_at(0u32, Scope::Internal).to_raw_address_bytes());
     let pczt = Pczt::parse(pczt_bytes).map_err(|e| FfiError::Pczt(format!("parse: {e}")))?;
 
     // Global context, read before the Verifier consumes the PCZT.
@@ -384,23 +419,53 @@ pub fn inspect_pczt(
                 let value = out.value().map(|v| v.inner());
                 let user_address = out.user_address().clone();
 
-                // Recover the note (recipient, value and memo) when the constructor
-                // left the outgoing cipher key. This is the only way a signer can
-                // read the memo; it also cross-checks the plaintext fields above.
+                // Recover the note (recipient, value and memo): from the outgoing
+                // cipher key when the constructor left it, else with the vault's own
+                // OVKs. This is the only way a signer can read the memo; it also
+                // cross-checks the plaintext fields above.
                 let mut memo = None;
                 let mut recovered_recipient = None;
                 let mut recovered_value = None;
                 let mut note_recovered = false;
+                // `ock` is the outgoing *cipher* key of this one output (derived by
+                // the constructor from its OVK, cv and cmx), so it decrypts
+                // `out_ciphertext` directly; it is not an OVK.
                 if let Some(ock) = out.ock() {
-                    let ovk = OutgoingViewingKey::from(ock.0);
-                    match action.recover_output_with_ovk(&ovk, version) {
-                        Ok(Some((note, addr, m))) => {
-                            note_recovered = true;
-                            recovered_recipient = Some(addr.to_raw_address_bytes());
-                            recovered_value = Some(note.value().inner());
-                            memo = Some(m);
-                        }
-                        _ => {}
+                    let ock = OutgoingCipherKey(ock.0);
+                    let out_ciphertext = &out.encrypted_note().out_ciphertext;
+                    let recovered = match pool {
+                        "ironwood" => try_output_recovery_with_ock(
+                            &IronwoodDomain::for_pczt_action(action),
+                            &ock,
+                            action,
+                            out_ciphertext,
+                        ),
+                        _ => try_output_recovery_with_ock(
+                            &OrchardDomain::for_pczt_action(action),
+                            &ock,
+                            action,
+                            out_ciphertext,
+                        ),
+                    };
+                    if let Some((note, addr, m)) = recovered {
+                        note_recovered = true;
+                        recovered_recipient = Some(addr.to_raw_address_bytes());
+                        recovered_value = Some(note.value().inner());
+                        memo = Some(m);
+                    }
+                }
+                if !note_recovered {
+                    let recovered = ovks.iter().find_map(|ovk| {
+                        action
+                            .recover_output_with_ovk(ovk, version)
+                            .ok()
+                            .flatten()
+                    });
+                    if let Some((note, addr, m)) = recovered {
+                        note_recovered = true;
+                        recovered_recipient = Some(addr.to_raw_address_bytes());
+                        recovered_value = Some(note.value().inner());
+                        memo = Some(m);
                     }
                 }
 
@@ -512,7 +577,7 @@ pub fn inspect_pczt(
             value_zat,
             memo: o.memo.map(|m| m.to_vec()).unwrap_or_default(),
             memo_known: o.memo.is_some(),
-            is_change: vault_address == Some(recipient),
+            is_change: vault_address == Some(recipient) || internal_address == Some(recipient),
             user_address: o.user_address.clone(),
         });
     }

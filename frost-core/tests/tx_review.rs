@@ -276,3 +276,19 @@ fn skeleton_pczt_cannot_be_signed() {
     // No Orchard spend is authorised by this (random) vault key.
     assert!(intent::inspect_pczt(&bytes, [0x42u8; 32], None).is_err());
 }
+
+#[test]
+fn memo_text_follows_zip_302() {
+    let mut o = out(1, 1, false, true);
+    assert_eq!(o.memo_text(), "hello");
+
+    // 0xF6 then zeros: "no memo", shown as nothing rather than mojibake.
+    o.memo = vec![0u8; 512];
+    o.memo[0] = 0xF6;
+    assert_eq!(o.memo_text(), "");
+
+    // Any other first byte above 0xF4 is not text: shown as bytes.
+    o.memo[0] = 0xFF;
+    o.memo[1] = 0xAB;
+    assert_eq!(o.memo_text(), "binary memo, 2 bytes: ffab");
+}

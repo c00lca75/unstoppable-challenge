@@ -276,13 +276,16 @@ spend with a value, add an `unknown_outputs` entry, which makes
    the PCZT does not carry a network id beyond coin type + branch id. The
    `network` string is advisory; `coin_type` and `consensus_branch_id` are
    exposed and are also inside the intent hash.
-3. **Change detection** uses exactly the Orchard address given by the caller. If
-   the wallet sends change to an internal-scope address, it will be displayed as
-   a payment (the safe direction).
+3. **Change detection** uses the Orchard address given by the caller and, when the
+   caller holds the vault's full viewing key, the vault's internal-scope address
+   (diversifier 0). Change to any other internal address is displayed as a payment
+   (the safe direction).
 4. **One randomizer per session.** A payment may spend several notes, but all of
    this vault's spends must share one `alpha` (then one FROST signature verifies
    for each of those actions). Own spends with different randomizers are refused
-   rather than partially signed.
+   rather than partially signed. From NU6.3 a wallet change output in an Orchard
+   bundle comes with its own spend of the vault, so such a payment has two
+   randomizers and is refused until a session can sign several.
 5. **Relay envelope `seq`** is assigned by the relay after signing, so it is not
    covered by the signature. It is ordering metadata only; the request id,
    session id, roster and intent hash carry the security.

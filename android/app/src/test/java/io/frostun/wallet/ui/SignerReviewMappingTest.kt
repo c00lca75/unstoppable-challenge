@@ -135,4 +135,16 @@ class SignerReviewMappingTest {
         assertEquals("Unified address", SignerReviewMapping.recipientKind("utest1qqq"))
         assertEquals("not reported", SignerReviewMapping.recipientKind(""))
     }
+
+    @Test
+    fun changeToTheInternalAddressIsChangeWhenTheCoreSaysSo() {
+        val internal = "e".repeat(86)
+        val changeOut = "actionIndex=1, isChange=true, memo=, memoKnown=true, pool=orchard, " +
+            "recipientHex=$internal, userAddress=, valueZat=422990000"
+        val m = map(view(outputs = listOf(out(payee, 125_000_000), changeOut, out("d".repeat(86), 0))))
+        assertEquals(422_990_000L, m.changeZat)
+        assertTrue(SignerReviewMapping.isChange(changeOut, vault))
+        assertFalse(SignerReviewMapping.isChange(out(payee, 1), vault))
+        assertTrue(SignerReviewMapping.isChange(out(vault, 1), vault))
+    }
 }

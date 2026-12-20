@@ -38,7 +38,7 @@ object SignerReviewMapping {
             view.sighashHex.equals(proposalSighashHex, ignoreCase = true)
         val selfSend = vaultAddress.isNotBlank() && view.recipient.equals(vaultAddress, ignoreCase = true)
         val change = if (vaultAddress.isBlank() || selfSend) emptyList()
-        else view.outputs.filter { it.contains(vaultAddress, ignoreCase = true) }
+        else view.outputs.filter { isChange(it, vaultAddress) }
         // Zero-value outputs are Orchard padding, not payments.
         val payments = (view.outputs - change.toSet()).filter { valueOf(it) != 0L }
         val changeValues = change.map { valueOf(it) }
@@ -109,6 +109,14 @@ object SignerReviewMapping {
     }
 
     /** `valueZat=…` from an inspector output line; null when it is not there. */
+    /**
+     * Change is an output to the vault's own address, or one the core marked as
+     * change (the vault's internal change address, known from its viewing key).
+     */
+    fun isChange(output: String, vaultAddress: String): Boolean =
+        Regex("""\bisChange=true\b""").containsMatchIn(output) ||
+            (vaultAddress.isNotBlank() && output.contains(vaultAddress, ignoreCase = true))
+
     fun valueOf(output: String): Long? =
         Regex("""\bvalueZat=(\d+)""").find(output)?.groupValues?.get(1)?.toLongOrNull()
 
@@ -123,7 +131,7 @@ object SignerReviewMapping {
         if (receiver == null || value == null) return raw
         val role = when {
             value == 0L -> "padding"
-            !selfSend && vaultAddress.isNotBlank() && raw.contains(vaultAddress, ignoreCase = true) -> "change"
+            !selfSend && isChange(raw, vaultAddress) -> "change"
             else -> "payment"
         }
         return listOf(role, FrostFormat.zec(value) + " ZEC", FrostFormat.shortAddress(receiver))

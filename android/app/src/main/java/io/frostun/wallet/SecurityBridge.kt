@@ -526,7 +526,11 @@ object SecurityBridge {
                 .filter { method ->
                     method.parameterCount == 0 &&
                         method.returnType != Void.TYPE &&
-                        method.name.startsWith("get") &&
+                        (
+                            method.name.startsWith("get") ||
+                                // Boolean record fields (`isChange`) have `is` getters.
+                                (method.name.startsWith("is") && method.returnType == java.lang.Boolean.TYPE)
+                            ) &&
                         method.name != "getClass" &&
                         method.declaringClass != Any::class.java
                 }
@@ -539,7 +543,11 @@ object SecurityBridge {
                         null
                     }
                     if (field != null) {
-                        val key = method.name.removePrefix("get").replaceFirstChar { it.lowercaseChar() }
+                        // Kotlin mangles getters of unsigned/value-class fields
+                        // (`getValueZat-s-VKNKU`); the field name is before the dash.
+                        val name = method.name.substringBefore('-')
+                        val key = if (name.startsWith("is")) name
+                        else name.removePrefix("get").replaceFirstChar { it.lowercaseChar() }
                         parts += "$key=${describe(field)}"
                     }
                 }

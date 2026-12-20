@@ -564,6 +564,16 @@ pub fn distributed_vault_view(share: Arc<Share>, context: String) -> Result<Vaul
     })
 }
 
+/// The vault's full viewing key, re-derived from the group key and the room
+/// the roster was made in. It is used only when it yields the roster's own
+/// address, so a roster from another derivation falls back to the strict
+/// review (outputs it cannot read are refused).
+fn vault_fvk(ak: [u8; 32], roster: &Roster) -> Option<orchard::keys::FullViewingKey> {
+    let (nk, rivk) = deterministic_viewing_material(ak, roster.room_id.as_bytes())?;
+    let vault = build_vault(ak, nk, rivk)?;
+    (hex::encode(vault.orchard_address) == roster.orchard_address).then_some(vault.fvk)
+}
+
 /// SHA-256 of a text, used as a protocol test message (32-byte hex).
 #[uniffi::export]
 pub fn test_digest(text: String) -> String {
@@ -1605,7 +1615,12 @@ pub fn distributed_sign_peek(
         }
 
         // Independent inspection of the PCZT the coordinator sent.
-        let review = intent::inspect_pczt(&request.pczt, ak, Some(roster.vault_address_bytes()?))?;
+        let review = intent::inspect_pczt_for_vault(
+            &request.pczt,
+            ak,
+            Some(roster.vault_address_bytes()?),
+            vault_fvk(ak, &roster).as_ref(),
+        )?;
         if review.intent.sighash != request.sighash {
             return Err(FfiError::Approval(format!(
                 "coordinator sighash {} does not match the PCZT sighash {}",
@@ -1721,7 +1736,12 @@ pub fn distributed_sign_commit(
     }
 
     // Re-inspect the stored bytes: never trust the state file more than the PCZT.
-    let review = intent::inspect_pczt(&record.pczt, ak, Some(roster.vault_address_bytes()?))?;
+    let review = intent::inspect_pczt_for_vault(
+        &record.pczt,
+        ak,
+        Some(roster.vault_address_bytes()?),
+        vault_fvk(ak, &roster).as_ref(),
+    )?;
     if hex::encode(review.intent.hash()) != record.intent_hash_hex
         || hex::encode(review.intent.sighash) != record.sighash_hex
     {
@@ -1910,7 +1930,12 @@ pub fn distributed_sign_start_pczt(
         ));
     }
 
-    let review = intent::inspect_pczt(&pczt_bytes, ak, Some(roster.vault_address_bytes()?))?;
+    let review = intent::inspect_pczt_for_vault(
+        &pczt_bytes,
+        ak,
+        Some(roster.vault_address_bytes()?),
+        vault_fvk(ak, &roster).as_ref(),
+    )?;
     if !review.intent.is_signable() {
         return Err(FfiError::Approval(format!(
             "refusing to start a signing session: {}",
@@ -1982,6 +2007,10 @@ pub fn distributed_sign_start_pczt(
     commits.insert(participant, my_commit);
     while commits.len() < threshold as usize {
         let m = relay.next(deadline)?;
+        // The relay echoes this device's own messages back to it.
+        if m["from"].as_u64() == Some(u64::from(participant)) {
+            continue;
+        }
         if m["op"].as_str() != Some("msg") {
             continue;
         }
@@ -2040,6 +2069,10 @@ pub fn distributed_sign_start_pczt(
     shares.insert(participant, my_share);
     while shares.len() < threshold as usize {
         let m = relay.next(deadline)?;
+        // The relay echoes this device's own messages back to it.
+        if m["from"].as_u64() == Some(u64::from(participant)) {
+            continue;
+        }
         if m["op"].as_str() != Some("msg")
             || m["kind"].as_str() != Some("sshare")
             || m["id"].as_str() != Some(request_id.as_str())
