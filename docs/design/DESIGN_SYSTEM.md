@@ -82,10 +82,20 @@ The rules have no Android dependency and live in `FrostFormat.kt`
 
 XML resources: `res/values/colors.xml` (`fw_*`, both sets), `dimens.xml`, `themes.xml`
 (`Theme.FrostWallet` dark, `Widget.FrostWallet.Button[.Secondary|.Danger]`,
-`TextAppearance.FrostWallet.*`, plus `Theme.FrostWallet.Light`, which is not applied yet),
+`TextAppearance.FrostWallet.*`; the theme is DayNight), `values-notnight/colors.xml` (the same
+`fw_*` names pointing at the light set),
 `res/font/geist*.xml`, and drawables `fw_btn_primary`, `fw_btn_secondary`, `fw_card*`, `fw_field`,
 `fw_chip*`, `fw_nav_bar`, `fw_fab`, `fw_avatar`, `fw_pin_dot_*`, `fw_sheet`, `fw_sheet_top`
-(the bottom sheet: rounded top, hairline border) and `fw_btn_danger` (red pill). The theme makes every
+(the bottom sheet: rounded top, hairline border), `fw_btn_danger` (red pill) and `fw_toast`
+(the notice pill). No drawable has a literal colour: pressed states use `fw_accent_pressed` and
+`fw_red_pressed`.
+
+Light and dark: `values/colors.xml` holds the dark tokens and `values-notnight/colors.xml` maps
+every `fw_*` name to the light set, so a drawable or a `FrostUi` call never chooses a theme.
+Settings → Appearance offers Dark (the default), Light and System; `Appearance.kt` stores the
+choice and hands it to AppCompat (`FrostApp` applies it at start-up). `MainActivity` handles
+`uiMode` itself, so when the mode flips it rebuilds the activity, returns to Settings, and sets
+dark or light status and navigation bar icons. The theme makes every
 `MaterialButton` an inverted 52dp pill without changing the code that creates it.
 
 ## Screens
@@ -262,6 +272,9 @@ DKG) use the red pill. Every button closes the sheet before its action runs.
   in mono, the request details, then "Reject request" and Back. The sender's equivalent
   (`renderOwnReviewUnavailable`) uses the same card.
 - The busy overlay dims the screen and shows one card with a spinner and the step in words.
+- Short notices ("Copied · clears in 60 s", "Roster confirmed") are a raised pill above the tab
+  bar that fades in and out (`toast()` in `MainActivity`); the platform toast, which cannot be
+  styled, is no longer used. TalkBack reads the notice aloud.
 - Diagnostics (`DiagnosticsActivity`, `res/layout/activity_main.xml`) uses the tokens too: the
   title, a muted status card that turns green or red, one primary and two secondary pills, and
   the output in mono on a card. Fonts are set in code there, because `android:fontFamily` with
@@ -304,9 +317,19 @@ Rendered with Robolectric 4.12 native graphics (Android 14, 390×844 dp, xxhdpi)
 |---|---|---|---|
 | ![Signer failed](screenshots/signer-failed.png) | ![Sender failed](screenshots/review-unavailable.png) | ![How](screenshots/how.png) | ![Busy](screenshots/busy.png) |
 
-| Diagnostics |
-|---|
-| ![Diagnostics](screenshots/diagnostics.png) |
+| Settings, lower half | Notice | Diagnostics |
+|---|---|---|
+| ![Settings, lower half](screenshots/settings-more.png) | ![Notice](screenshots/notice.png) | ![Diagnostics](screenshots/diagnostics.png) |
+
+Light theme (Settings → Appearance → Light), same code and data:
+
+| Home | Send | Sender's review | Receive |
+|---|---|---|---|
+| ![Home, light](screenshots/light-home.png) | ![Send, light](screenshots/light-send.png) | ![Review, light](screenshots/light-review.png) | ![Receive, light](screenshots/light-receive.png) |
+
+| Settings | Delete sheet |
+|---|---|
+| ![Settings, light](screenshots/light-settings.png) | ![Delete sheet, light](screenshots/light-sheet-delete.png) |
 
 Sheets are drawn over the screen they open from with the dim scrim, as on a phone. The busy
 spinner does not animate under Robolectric, so that card shows only its text.
@@ -317,16 +340,20 @@ The Send shots ran the address and amount checks through the real Rust core
 ## Porting status
 
 - Done: tokens, fonts (Geist, Geist Mono; Manrope removed), drawables and theme in `res/`.
-  `MainActivity` takes every colour from `fw_*` resources; there are no hard-coded colours left
-  in Kotlin. All-caps micro labels became sentence case, and no text is smaller than 12 sp (the
-  tab bar labels included). Every screen in the app follows the design: Home, Send, both
-  reviews and the progress, Receive and Invoice, onboarding (Welcome, Set up on this phone,
-  Restore view-only, Set up across phones), Co-sign a payment and the signer's results,
+  No colour is hard-coded in Kotlin or in a drawable, apart from the white QR tile, which must
+  stay white to scan. All-caps micro labels became sentence case, and no text is smaller than
+  12 sp (the tab bar labels included). Every screen in the app follows the design: Home, Send,
+  both reviews and the progress, Receive and Invoice, onboarding (Welcome, Set up on this
+  phone, Restore view-only, Set up across phones), Co-sign a payment and the signer's results,
   History and the transaction, Settings, Participants, Roles and audit, Signing, Device
   identities, How the vault works, the busy overlay and Diagnostics. Every dialog is a
-  `FrostSheet`. The old `card`, `chip`, `kv` and `dangerButton` helpers are gone.
-- Not done: the light theme (`Theme.FrostWallet.Light`) is defined but not applied, because
-  `MainActivity` still reads the dark colours once at start-up. Toasts and the system
-  biometric prompt keep the platform look. Nothing here was checked on a phone or with a
-  Gradle build: the screens were compiled with `kotlinc` against the AndroidX jars and rendered
-  with Robolectric.
+  `FrostSheet` and every notice a pill. Dark and light themes both work, chosen in Settings.
+  The old `card`, `chip`, `kv` and `dangerButton` helpers are gone, and so is the legacy blind
+  signer, which had no entry point in the app.
+- Checked: `gradle assembleDebug testDebugUnitTest lintDebug` (Gradle 8.7, AGP 8.5.2, SDK 34):
+  build successful, 101 unit tests, lint 0 errors. Robolectric renders of every screen in the
+  dark theme and of the main screens in the light theme.
+- Outside the app's reach: the device-lock prompt (BiometricPrompt and the device credential
+  screen) is drawn by Android. The app keeps it on purpose: the Keystore key that seals the
+  shares only opens after that system check, and an in-app PIN pad would be weaker.
+- Not checked: a real phone or an emulator (this environment has no KVM).

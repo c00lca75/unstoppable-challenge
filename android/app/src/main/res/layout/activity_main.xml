@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Core diagnostics (DiagnosticsActivity). Fold tokens: fw_bg page, fw_card
+<!-- Core diagnostics (DiagnosticsActivity). Fold tokens: theme fw_bg page, fw_card
      panels, Geist for text, Geist Mono for output, 52dp pill buttons. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/fw_bg"
     android:fillViewport="true">
 
     <LinearLayout
@@ -97,7 +96,7 @@
             android:layout_marginTop="8dp"
             android:background="@drawable/fw_card"
             android:padding="14dp"
-            android:text="—"
+            android:text="@string/output_empty"
             android:textAppearance="@style/TextAppearance.FrostWallet.Mono"
             android:fontFamily="@font/geist_mono_regular"
             android:textSize="12sp"

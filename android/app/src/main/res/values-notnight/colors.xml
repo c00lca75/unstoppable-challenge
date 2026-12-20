@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Light theme: the fw_* names point at the fw_light_* set (values/colors.xml). -->
+<resources>
+    <color name="fw_bg">@color/fw_light_bg</color>
+    <color name="fw_deep">@color/fw_light_deep</color>
+    <color name="fw_s1">@color/fw_light_s1</color>
+    <color name="fw_s2">@color/fw_light_s2</color>
+    <color name="fw_s3">@color/fw_light_s3</color>
+    <color name="fw_border">@color/fw_light_border</color>
+    <color name="fw_text">@color/fw_light_text</color>
+    <color name="fw_text2">@color/fw_light_text2</color>
+    <color name="fw_green">@color/fw_light_green</color>
+    <color name="fw_red">@color/fw_light_red</color>
+    <color name="fw_yellow">@color/fw_light_yellow</color>
+    <color name="fw_accent">@color/fw_light_accent</color>
+    <color name="fw_on_accent">@color/fw_light_on_accent</color>
+    <color name="fw_scrim">@color/fw_light_scrim</color>
+    <color name="fw_accent_pressed">@color/fw_light_accent_pressed</color>
+    <color name="fw_red_pressed">@color/fw_light_red_pressed</color>
+</resources>

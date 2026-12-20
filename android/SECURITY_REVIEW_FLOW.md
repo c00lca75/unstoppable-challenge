@@ -52,8 +52,9 @@ level; Rust enforces the same-alpha rule (`single_own_spend_alpha`) and surfaces
 the error if the alphas differ. The apply/prove/extract/broadcast pipeline is
 unchanged (the aggregated signature is applied to each own action).
 
-The legacy blind signer (`distributedSignParticipate`) is not reachable from
-the diagnostics screen anymore; the method is kept private/unused.
+The legacy blind signer (`distributedSignParticipate`) was not reachable from
+any screen; its unused Kotlin wrapper has now been removed from `MainActivity`.
+The Rust binding still exists in `frost-core`.
 
 ## 1a. Device identity and roster adoption
 

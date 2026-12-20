@@ -2,8 +2,9 @@
 <!--
   Frost Wallet colour tokens. Design ideas (monochrome surfaces, inverted
   primary button, mono numerals) come from the Fold prototype; see
-  docs/design/DESIGN_SYSTEM.md. The app is dark; the light set is kept for
-  Theme.FrostWallet.Light and for screens that later follow the system.
+  docs/design/DESIGN_SYSTEM.md. These are the dark values (the default).
+  values-notnight/colors.xml maps the same names to the fw_light_* set, so the
+  whole app follows Settings → Appearance (dark, light or the system).
 -->
 <resources>
     <!-- Dark (default) -->
@@ -21,6 +22,8 @@
     <color name="fw_accent">#F5F5F3</color>
     <color name="fw_on_accent">#111214</color>
     <color name="fw_scrim">#8F000000</color>
+    <color name="fw_accent_pressed">#D9D9D6</color>
+    <color name="fw_red_pressed">#D9625D</color>
 
     <!-- Light -->
     <color name="fw_light_bg">#F7F7F5</color>
@@ -35,4 +38,8 @@
     <color name="fw_light_yellow">#8A6100</color>
     <color name="fw_light_accent">#17181B</color>
     <color name="fw_light_on_accent">#FFFFFF</color>
+    <color name="fw_light_deep">#EDEDEA</color>
+    <color name="fw_light_scrim">#66000000</color>
+    <color name="fw_light_accent_pressed">#3A3B40</color>
+    <color name="fw_light_red_pressed">#A52D27</color>
 </resources>

@@ -72,7 +72,7 @@ Trust boundaries: the relay is untrusted for content (requests are encrypted wit
 
 ## Design
 
-Monochrome dark UI after the Fold wallet prototype: Geist with Geist Mono for every number, pill buttons, grouped lists, bottom sheets for every dialog, review-first screens. Tokens, components and screen decisions: `docs/design/DESIGN_SYSTEM.md`; Android factories in `ui/FrostUi.kt`.
+Monochrome UI after the Fold wallet prototype, dark by default with a light theme in Settings: Geist with Geist Mono for every number, pill buttons, grouped lists, bottom sheets for every dialog, review-first screens. Tokens, components and screen decisions: `docs/design/DESIGN_SYSTEM.md`; Android factories in `ui/FrostUi.kt`.
 
 <p>
 <img src="docs/design/screenshots/home.png" width="240" alt="Home">
@@ -85,6 +85,12 @@ Monochrome dark UI after the Fold wallet prototype: Geist with Geist Mono for ev
 <img src="docs/design/screenshots/settings.png" width="240" alt="Settings">
 <img src="docs/design/screenshots/participants.png" width="240" alt="Participants">
 <img src="docs/design/screenshots/sheet-delete.png" width="240" alt="Delete sheet">
+</p>
+<p>
+<img src="docs/design/screenshots/light-home.png" width="240" alt="Home, light theme">
+<img src="docs/design/screenshots/light-send.png" width="240" alt="Send, light theme">
+<img src="docs/design/screenshots/light-review.png" width="240" alt="Review, light theme">
+<img src="docs/design/screenshots/light-settings.png" width="240" alt="Settings, light theme">
 </p>
 
 Rendered with Robolectric from the app code and a seeded test vault, not phone captures.

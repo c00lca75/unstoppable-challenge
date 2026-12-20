@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Color
 import android.net.Uri
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,9 +28,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.res.ResourcesCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -53,7 +54,6 @@ import uniffi.frost_core_prototype.applySpendSignature
 import uniffi.frost_core_prototype.chooseViewingMaterial
 import uniffi.frost_core_prototype.defaultServer
 import uniffi.frost_core_prototype.distributedRoomId
-import uniffi.frost_core_prototype.distributedSignParticipate
 import uniffi.frost_core_prototype.distributedVaultView
 import uniffi.frost_core_prototype.dkgRun
 import uniffi.frost_core_prototype.fvkToUnifiedAddress
@@ -80,6 +80,11 @@ import javax.crypto.Cipher
 class MainActivity : AppCompatActivity() {
     private lateinit var store: WalletStore
     private lateinit var container: FrameLayout
+    /** Layer above every screen for the in-app notice pill; render() never clears it. */
+    private lateinit var noticeLayer: FrameLayout
+    private var noticeView: TextView? = null
+    private var nightAtCreate = true
+    private val hideNotice = Runnable { dismissNotice() }
     private var overlay: View? = null
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -134,6 +139,10 @@ class MainActivity : AppCompatActivity() {
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
+        noticeLayer = FrameLayout(this).apply {
+            isClickable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         store = WalletStore(this)
         BiometricGate.resetPromptState()
         try {
@@ -151,7 +160,10 @@ class MainActivity : AppCompatActivity() {
             fiatCurrency = "kzt"
         }
         container = FrameLayout(this).apply { setBackgroundColor(BG) }
-        setContentView(container)
+        setContentView(FrameLayout(this).apply {
+            addView(container, FrameLayout.LayoutParams(-1, -1))
+            addView(noticeLayer, FrameLayout.LayoutParams(-1, -1))
+        })
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
@@ -172,8 +184,39 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        showWelcome()
+        nightAtCreate = isNight()
+        applySystemBars()
+        // After a theme change the activity is recreated; return to Settings, and only there.
+        if (savedInstanceState?.getString(KEY_SCREEN) == "settings" && store.hasWallet()) {
+            showSettings()
+        } else {
+            showWelcome()
+        }
         if (store.hasWallet()) refreshRate()
+    }
+
+    private fun isNight(config: Configuration = resources.configuration): Boolean =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /** Dark icons on the light theme's status and navigation bars, light icons on dark. */
+    private fun applySystemBars() {
+        val light = !isNight()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // uiMode is in configChanges, so a dark/light switch lands here instead of a
+        // restart. The colour tokens are read once per activity: rebuild it.
+        if (isNight(newConfig) != nightAtCreate) recreate()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_SCREEN, currentScreen)
     }
 
     /** Device-credential fallback on API 24–29 (see [BiometricGate]). */
@@ -3129,6 +3172,17 @@ class MainActivity : AppCompatActivity() {
                 if (code.isNotEmpty()) refreshRate()
             }, caption = "The rate comes from a public API, which sees your IP. Cached for 10 minutes.")
             addView(spacer(24))
+            val themeLabels = listOf(L.t("theme_dark"), L.t("theme_light"), L.t("theme_system"))
+            labelled(L.t("appearance"), segmented(
+                themeLabels,
+                Appearance.codes.indexOf(Appearance.current(this@MainActivity)).coerceAtLeast(0),
+                "Appearance",
+            ) { i ->
+                // AppCompat updates the configuration; onConfigurationChanged rebuilds the
+                // screen with the other colour set and comes back to Settings.
+                Appearance.set(this@MainActivity, Appearance.codes[i])
+            })
+            addView(spacer(24))
             addView(sectionLabel("Security"))
             addView(spacer(8))
             addView(noticeCard(R.drawable.fw_card) {
@@ -4049,68 +4103,6 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    // ---------- legacy diagnostics paths ----------
-
-    private fun confirmLegacyBlind(
-        participant: Int,
-        relay: String,
-        pass: String,
-        out: TextView,
-    ) {
-        FrostSheet(this)
-            .setTitle("Legacy blind signer")
-            .setMessage(
-                "This path signs whatever request arrives without showing the transaction " +
-                    "and without an approved intent hash. It exists only for testnet " +
-                    "diagnostics. Use the review-first signer for anything that matters.",
-            )
-            .setDestructiveButton("Run blind signer") { _, _ ->
-                participateDistributedLegacy(participant, relay, pass, out)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun participateDistributedLegacy(
-        participant: Int,
-        relay: String,
-        pass: String,
-        out: TextView,
-    ) {
-        val acc = store.account ?: return toast("No vault")
-        val localId = "%02d".format(participant)
-        if (!store.localShareIds().contains(localId)) {
-            toast("Participant $localId has no share on this device")
-            return
-        }
-        if (!acc.participants.contains(localId)) {
-            toast("Participant $localId is not part of this vault")
-            return
-        }
-        if (!Roles.canSign(acc.participants, acc.participantRoles, localId)) {
-            toast("Auditor shares cannot sign")
-            return
-        }
-        authorizeSecrets("Legacy blind signing (diagnostics)") {
-            busy("Legacy blind signer: waiting up to 60 s…") {
-                try {
-                    val id = store.withShare(localId) { share ->
-                        distributedSignParticipate(participant.toUShort(), pass, relay, share, 60u)
-                    }
-                    store.lockSecrets()
-                    logSigning("legacy-blind", id, "legacy-blind-signed")
-                    main.post {
-                        hideBusy()
-                        out.text = "legacy blind signer signed request $id\n(no local review)"
-                    }
-                } catch (t: Throwable) {
-                    store.lockSecrets()
-                    main.post { hideBusy(); out.text = "FAILED: ${errText(t)}" }
-                }
-            }
-        }
-    }
-
     private fun askDistributedPass(prop: PcztProposal) {
         val pass = input("Room passphrase", password = true)
         FrostSheet(this)
@@ -4955,7 +4947,45 @@ class MainActivity : AppCompatActivity() {
         }, 60_000)
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    /**
+     * A short notice in the Fold style: a raised pill above the tab bar that fades out.
+     * Replaces the platform toast, which cannot be styled. TalkBack reads it aloud.
+     */
+    private fun toast(s: String) {
+        if (!::noticeLayer.isInitialized) return
+        main.removeCallbacks(hideNotice)
+        noticeView?.let { noticeLayer.removeView(it) }
+        val pill = TextView(this).apply {
+            text = s
+            setTextColor(TEXT)
+            textSize = 14f
+            typeface = sans(false)
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.2f)
+            setBackgroundResource(R.drawable.fw_toast)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            elevation = dp(6).toFloat()
+            alpha = 0f
+            translationY = dp(8).toFloat()
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        noticeLayer.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            leftMargin = dp(24)
+            rightMargin = dp(24)
+            bottomMargin = dp(96)
+        })
+        noticeView = pill
+        pill.animate().alpha(1f).translationY(0f).setDuration(160).start()
+        pill.announceForAccessibility(s)
+        main.postDelayed(hideNotice, if (s.length > 60) 4_000L else 2_600L)
+    }
+
+    private fun dismissNotice() {
+        val pill = noticeView ?: return
+        noticeView = null
+        pill.animate().alpha(0f).translationY(dp(8).toFloat()).setDuration(160)
+            .withEndAction { noticeLayer.removeView(pill) }.start()
+    }
 
     /** Strip UniFFI's `vN=` error-variant prefix from display strings. */
     private fun errText(t: Throwable): String {
@@ -4989,6 +5019,7 @@ class MainActivity : AppCompatActivity() {
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 
     private companion object {
+        const val KEY_SCREEN = "screen"
         /** A Zcash memo field holds 512 bytes. */
         const val MEMO_MAX_BYTES = 512
         /** Fee assumed before the proposal exists; the review shows the real one. */

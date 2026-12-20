@@ -53,7 +53,7 @@ class LedgerRibbonView(context: Context) : View(context) {
         val start = (x - tail).coerceAtLeast(0f)
         trailPaint.shader = LinearGradient(
             start, y, x, y,
-            intArrayOf(0x00F5F5F3, 0x55F5F5F3, 0x00F5F5F3),
+            (dotPaint.color and 0x00FFFFFF).let { rgb -> intArrayOf(rgb, rgb or 0x55000000, rgb) },
             floatArrayOf(0f, 0.75f, 1f),
             Shader.TileMode.CLAMP,
         )
