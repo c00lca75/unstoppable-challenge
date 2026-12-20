@@ -53,7 +53,7 @@ class ScreenModelsTest {
     @Test
     fun provingAndMined() {
         val p = SigningSteps.of(SigningStage.PROVING, 2, 2, "Director")
-        assertEquals("Approved by 2 of 2", p[1].title)
+        assertEquals("Approved by 2 signers", p[1].title)
         assertEquals(listOf(StepState.DONE, StepState.DONE, StepState.DONE, StepState.CURRENT, StepState.PENDING, StepState.PENDING), p.map { it.state })
         val m = SigningSteps.of(SigningStage.MINED, 2, 2, "Director", minedHeight = 3_214_577)
         assertTrue(m.all { it.state == StepState.DONE })

@@ -393,9 +393,19 @@ not broadcast; the screens and the protocol are the real ones.
 |---|---|---|---|
 | ![Review](screenshots/device-cosign-review.png) | ![Review details](screenshots/device-cosign-review-details.png) | ![Reject](screenshots/device-cosign-reject.png) | ![Signed](screenshots/device-cosign-signed.png) |
 
-Not run on the device: the sender's own review and progress (they start from a proposal built
-from the vault's spendable notes, and this vault has none). Those are in the Robolectric renders
-above.
+Then the sender's side. A PCZT built on the host over a made-up vault note was handed to the
+app's own review through a scratch instrumentation test (the vault has no testnet funds). The
+emulator showed the review, asked the co-signer through the relay, combined the 2-of-3
+signature, built the Halo 2 proof on the phone (about 30 s) and broadcast. Testnet refused the
+transaction (it spends a note that is not on chain and was built for an older upgrade), and the
+progress shows that refusal in plain words.
+
+| Sender's review | Waiting for co-signers | Ready to broadcast | Refused by the network |
+|---|---|---|---|
+| ![Sender review](screenshots/device-sender-review.png) | ![Waiting](screenshots/device-sender-waiting.png) | ![Ready](screenshots/device-sender-ready.png) | ![Refused](screenshots/device-sender-rejected.png) |
+
+Open: while it waits for co-signers, the progress is covered by a grey layer (visible in the
+second shot); the proving and later steps are not. Not yet fixed.
 
 Fonts, sizes, spacing and colours match the Robolectric renders. What only the device showed,
 now fixed:
@@ -456,13 +466,11 @@ The Send shots ran the address and amount checks through the real Rust core
   The old `card`, `chip`, `kv` and `dangerButton` helpers are gone, and so is the legacy blind
   signer, which had no entry point in the app.
 - Checked: `gradle assembleDebug testDebugUnitTest lintDebug` (Gradle 8.7, AGP 8.5.2, SDK 34):
-  build successful, 108 unit tests, lint 0 errors. Robolectric renders of every screen in the
+  build successful, 112 unit tests, lint 0 errors. Robolectric renders of every screen in the
   dark theme and of the main screens in the light theme. The APK with the Rust core on an
   Android 11 emulator, both themes (see "On an emulator").
 - Outside the app's reach: the device-lock prompt (BiometricPrompt and the device credential
   screen) is drawn by Android. The app keeps it on purpose: the Keystore key that seals the
   shares only opens after that system check, and an in-app PIN pad would be weaker.
-- Not checked: a real phone (fingerprint or face unlock, a real GPU, gestures), and the
-  sender's own review and progress, which need a vault with spendable testnet funds. Those
-  screens are covered by the Robolectric renders above, with a seeded vault. A payment signed
-  between phones was run on the emulator (see "On an emulator").
+- Not checked: a real phone (fingerprint or face unlock, a real GPU, gestures). A payment
+  signed between phones was run on the emulator from both sides (see "On an emulator").

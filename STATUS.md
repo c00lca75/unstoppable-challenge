@@ -71,7 +71,7 @@ Defect fixed: 12 Rust tests read fixtures from `/home/cabbit/...`; they now use 
 | Check | Result |
 |---|---|
 | Rust core for Android: `ABIS=x86_64 bash android/build_native.sh` (cargo-ndk 4.1.2, NDK 26.3) | VERIFIED — `libfrost_core_prototype.so` (x86_64) built into `jniLibs/` (git-ignored) and packed into the APK |
-| Gradle `assembleDebug testDebugUnitTest lintDebug` | VERIFIED — build successful, **108 unit tests passed** (new: `BiometricGateTest`, `SecurityBridgeLookupTest`, internal-address change in `SignerReviewMappingTest`), lint **0 errors** |
+| Gradle `assembleDebug testDebugUnitTest lintDebug` | VERIFIED — build successful, **112 unit tests passed** (new: `NetworkErrorsTest`, roster checks in `SigningPreconditionsTest`), lint **0 errors** |
 | Robolectric renders (`docs/design/screenshots/`) | VERIFIED — 12 render tests pass; the delete sheet re-rendered with its new title |
 | Android 11 emulator (x86_64, Pixel 5 profile, software rendering), PIN set | VERIFIED — APK installed and run |
 | "Set up on this phone": DKG in Rust, share sealed behind the device lock | VERIFIED after the fix below — system PIN prompt shown, Settings reports "device-lock bound Keystore key" |
@@ -80,10 +80,19 @@ Defect fixed: 12 Rust tests read fixtures from `/home/cabbit/...`; they now use 
 | Sync with testnet lightwalletd | VERIFIED — through a local h2c→TLS gRPC bridge on the host (the emulator has no direct route out of this environment), set as the server in Settings: import, sync to tip 4 764 799, address, balance 0, invoice |
 | Set up across phones (roster-bound bootstrap DKG over `zkf-relay`) | VERIFIED — emulator as slot 01, slots 02 and 03 run by the Rust core on the host; one group key on all three, share sealed behind the device lock, roster on the phone shows the host identities |
 | Payment signed between phones | VERIFIED after the fixes below — participant 02 on the host built a PCZT with the wallet's builder spending a made-up note of the vault (no testnet funds) and started a session; the emulator decoded it (recipient, 0.25 ZEC, memo, fee, change), Approve and sign with the device lock, 2-of-3 RedPallas signature aggregated and verified under `rk` on the host. A second request rejected on the emulator; the host stopped with "slot 1 rejected". Not broadcast (the note is not on chain) |
-| Sender's own review and progress on the device | NOT VERIFIED — they start from a proposal over the vault's spendable notes; the vault has none |
-| Screenshots from the device | 27 in `docs/design/screenshots/device-*.png`, listed in `DESIGN_SYSTEM.md` → "On an emulator" |
+| Sender's own review and progress on the device | VERIFIED with a made-up note — review, ask co-signers, 2-of-3 signature over the relay, Halo 2 proof on the emulator, broadcast refused by testnet (shown in plain words). Open: a grey layer covers the progress while waiting for co-signers |
+| Screenshots from the device | 31 in `docs/design/screenshots/device-*.png`, listed in `DESIGN_SYSTEM.md` → "On an emulator" |
 
 Defects found on the emulator and fixed:
+
+- Roster-bound signing was always refused on the phone that starts it: the check read the
+  `adopted` list of `roster_state`, which only names slots bound by that call and is empty on a
+  plain read. It now uses the joined slots and also checks that this phone's slot is bound to
+  its own identity (`RosterSummary.joined`, `SigningPreconditionsTest`).
+- A refused broadcast showed lightwalletd's raw error; it is now a plain sentence
+  (`NetworkErrors`, with tests). The progress no longer shows "to ·" without an address, the
+  approvals step says "Approved by 2 signers" instead of "2 of 2" on a 2-of-3 vault, and the
+  roster refusal points at the real menu (Settings → Device identities and roster).
 
 - **Every prompt that unlocks the share-sealing key failed.** `BiometricGate` asked for
   `BIOMETRIC_WEAK | DEVICE_CREDENTIAL` together with a `CryptoObject`; AndroidX refuses that

@@ -512,6 +512,8 @@ class MainActivity : AppCompatActivity() {
                 "Wrong room passphrase for this ceremony."
             raw.contains("decryption failed") ->
                 "The other device used a different room passphrase."
+            NetworkErrors.broadcastRejected(raw) != null ->
+                NetworkErrors.broadcastRejected(raw)!!
             raw.contains("Invalid testnet address") || raw.contains("invalid testnet address") ->
                 "That is not a valid Zcash testnet address."
             else -> raw
@@ -2764,7 +2766,7 @@ class MainActivity : AppCompatActivity() {
             body.addView(noticeCard(R.drawable.fw_card) {
                 addView(FrostUi.detailRow(this@MainActivity, "Roster", ReviewPolicy.shortHex(summary.rosterHashHex)))
                 addView(FrostUi.detailRow(this@MainActivity, "Threshold", "${summary.threshold} of ${summary.maxSigners}"))
-                addView(FrostUi.detailRow(this@MainActivity, "Adopted", if (summary.adopted.isEmpty()) "\u2014" else summary.adopted.joinToString(", ")))
+                addView(FrostUi.detailRow(this@MainActivity, "Joined", if (summary.joined.isEmpty()) "\u2014" else summary.joined.joinToString(", ")))
                 addView(FrostUi.detailRow(
                     this@MainActivity, "Missing",
                     if (summary.missing.isEmpty()) "none" else summary.missing.joinToString(", "),

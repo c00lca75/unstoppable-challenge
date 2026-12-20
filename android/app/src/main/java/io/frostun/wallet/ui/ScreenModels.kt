@@ -118,7 +118,7 @@ object SigningSteps {
         }
         val defs = listOf(
             "Built and reviewed" to builtBy,
-            (if (missing == 0) "Approved by $threshold of $threshold" else "Approvals") to
+            (if (missing == 0) "Approved by $threshold signers" else "Approvals") to
                 (if (missing > 0) "$approvals of $threshold \u00b7 waiting for $missing more" else "threshold reached"),
             "Signature combined" to "FROST \u00b7 $threshold shares",
             "Proof created" to "Halo 2 \u00b7 on this phone",

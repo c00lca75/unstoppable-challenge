@@ -38,6 +38,17 @@ data class RosterSummary(
     val complete: Boolean get() = slots.isNotEmpty() && missing.isEmpty()
 
     /**
+     * Slots the roster binds a device identity to. [adopted] only names the slots
+     * bound by the call that returned this summary (empty when the state is just
+     * read), so it cannot tell on its own who has joined.
+     */
+    val joined: List<String>
+        get() = (
+            slots.filter { it.identityPubHex.isNotBlank() }.map { normalizeSlot(it.slot) } +
+                adopted.map { normalizeSlot(it) }
+            ).toSet().minus(missing.map { normalizeSlot(it) }.toSet()).sorted()
+
+    /**
      * Message shown to the user while some devices have not joined the roster.
      * Returns null when the roster is complete.
      */

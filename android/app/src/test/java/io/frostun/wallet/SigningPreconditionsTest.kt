@@ -19,7 +19,8 @@ class SigningPreconditionsTest {
         maxSigners = maxSigners,
         slots = (1..maxSigners).map { slot ->
             val id = "%02d".format(slot)
-            RosterSlotView(id, "fp$id", "pub$id", "vs$id")
+            // This phone's identity ("ab") is bound to slot 01.
+            RosterSlotView(id, if (slot == 1) "AB" else "c$slot", "pub$id", "vs$id")
         },
         adopted = adopted,
         missing = missing,
@@ -200,5 +201,24 @@ class SigningPreconditionsTest {
             ),
         )
         assertTrue(reason.contains("requires at least 2"))
+    }
+
+    @Test
+    fun `a roster that is only read, with no adopted list, is enough`() {
+        // `rosterState` returns `adopted: []`; slots bound in the roster count.
+        val check = SigningPreconditions.initiator(
+            pczt, 1, true, "ab", roster(adopted = emptyList(), missing = emptyList()), "01", hash,
+        )
+        assertTrue("got $check", check is InitiatorCheck.Ready)
+    }
+
+    @Test
+    fun `own slot bound to another identity is refused`() {
+        val reason = refusedReason(
+            SigningPreconditions.initiator(
+                pczt, 1, true, "cd", roster(adopted = emptyList(), missing = emptyList()), "01", hash,
+            ),
+        )
+        assertTrue(reason.contains("another device identity"))
     }
 }

@@ -77,12 +77,19 @@ object SigningPreconditions {
             )
         }
 
-        val adopted = roster.adopted.map { RosterSummary.normalizeSlot(it) }.toSet()
+        val adopted = roster.joined.toSet()
         if (slot !in adopted) {
             return InitiatorCheck.Refused(
                 "This device (roster slot $slot) has not adopted the vault roster. Open " +
                     "Participants → “Secure this vault with device identities” on this " +
                     "device before signing.",
+            )
+        }
+        val boundFingerprint = hexOnly(roster.slotFor(slot)?.fingerprint.orEmpty())
+        if (boundFingerprint.isNotEmpty() && boundFingerprint != hexOnly(identityFingerprint)) {
+            return InitiatorCheck.Refused(
+                "Roster slot $slot is bound to another device identity, not this phone's. " +
+                    "Nothing was signed.",
             )
         }
 
@@ -104,9 +111,11 @@ object SigningPreconditions {
         ) {
             return InitiatorCheck.Refused(
                 "Compare the roster fingerprints out of band and confirm them in " +
-                    "Participants → “Device identities & roster” before signing.",
+                    "Settings → “Device identities and roster” before signing.",
             )
         }
         return InitiatorCheck.Ready
     }
+
+    private fun hexOnly(text: String): String = text.lowercase().filter { it in '0'..'9' || it in 'a'..'f' }
 }

@@ -51,7 +51,13 @@ object ProgressScreen {
         root.addView(ScrollView(ctx).apply { addView(content) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
         content.addView(FrostUi.monoText(ctx, "\u2212" + FrostFormat.zec(amountZat) + " ZEC", 34f).apply { letterSpacing = -0.03f })
-        content.addView(FrostUi.monoText(ctx, "to " + FrostFormat.shortAddress(recipient) + " \u00b7 fee " + FrostFormat.zec(feeZat), 13f, secondary = true),
+        content.addView(FrostUi.monoText(
+            ctx,
+            (if (recipient.isBlank()) "" else "to " + FrostFormat.shortAddress(recipient) + " \u00b7 ") +
+                "fee " + FrostFormat.zec(feeZat),
+            13f,
+            secondary = true,
+        ),
             lp(ctx, 6f))
         if (!memo.isNullOrEmpty()) content.addView(FrostUi.caption(ctx, "Memo: $memo"), lp(ctx, 4f))
 
